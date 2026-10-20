@@ -57,15 +57,62 @@ export default function ProposalViewerModal({
   const niveles = planEntr.niveles || [];
   const recetas = planAlim.recetas || [];
 
-  // Categorías de recetas
-  const recipeCategories: string[] = [
-    "TODAS",
-    ...Array.from(new Set<string>(recetas.map((r: any) => (r.momentoDelDia || "Otro") as string))),
-  ];
+  // Helpers de normalización de recetas
+  const getRecipeCategoryGroup = (r: any): string => {
+    const raw = String(r?.momentoSugerido || r?.momentoDelDia || r?.momento || "").trim().toUpperCase();
+    if (raw === "DESAYUNO") return "Desayuno";
+    if (raw === "ALMUERZO") return "Almuerzo";
+    if (raw === "CENA") return "Cena";
+    if (raw.startsWith("SNACK") || raw.includes("MERIENDA") || raw.includes("COLACION")) return "Snacks";
+    const orig = r?.momentoSugerido || r?.momentoDelDia || r?.momento;
+    return orig ? String(orig) : "Otro";
+  };
+
+  const getRecipeMomentLabel = (r: any): string => {
+    const raw = String(r?.momentoSugerido || r?.momentoDelDia || r?.momento || "").trim().toUpperCase();
+    switch (raw) {
+      case "DESAYUNO":
+        return "Desayuno";
+      case "ALMUERZO":
+        return "Almuerzo";
+      case "CENA":
+        return "Cena";
+      case "SNACK_PRE":
+        return "Snack Pre-Entreno";
+      case "SNACK_POST":
+        return "Snack Post-Entreno";
+      case "SNACK_MEDIA_MANANA":
+        return "Snack Media Mañana";
+      case "SNACK_MEDIA_TARDE":
+        return "Snack Media Tarde";
+      default:
+        return r?.momentoSugerido || r?.momentoDelDia || r?.momento || "Comida";
+    }
+  };
+
+  const getRecipeKey = (r: any, idx: number): string => {
+    return String(r?.idReceta || r?.id || `receta-${idx}`);
+  };
+
+  // Categorías de recetas normalizadas (Desayuno, Almuerzo, Cena, Snacks)
+  const standardOrder = ["Desayuno", "Almuerzo", "Cena", "Snacks"];
+  const presentGroups = new Set<string>(recetas.map((r: any) => getRecipeCategoryGroup(r)));
+  const recipeCategories: string[] = ["TODAS"];
+  standardOrder.forEach((grp) => {
+    if (presentGroups.has(grp)) {
+      recipeCategories.push(grp);
+    }
+  });
+  presentGroups.forEach((grp) => {
+    if (grp && !recipeCategories.includes(grp)) {
+      recipeCategories.push(grp);
+    }
+  });
+
   const filteredRecipes =
     selectedRecipeCategory === "TODAS"
       ? recetas
-      : recetas.filter((r: any) => (r.momentoDelDia || "Otro") === selectedRecipeCategory);
+      : recetas.filter((r: any) => getRecipeCategoryGroup(r) === selectedRecipeCategory);
 
   const getStatusBadge = (estado: string) => {
     switch (estado) {
@@ -414,40 +461,60 @@ export default function ProposalViewerModal({
 
               {/* Filtro de Categorías de Recetas */}
               <div className="flex items-center gap-2 overflow-x-auto pb-1">
-                <span className="text-xs font-bold opacity-60">Filtrar:</span>
-                {recipeCategories.map((cat: string) => (
-                  <button
-                    key={cat}
-                    onClick={() => setSelectedRecipeCategory(cat)}
-                    className={`btn btn-xs rounded-lg ${
-                      selectedRecipeCategory === cat ? "btn-success text-white font-bold" : "btn-ghost"
-                    }`}
-                  >
-                    {cat}
-                  </button>
-                ))}
+                <span className="text-xs font-bold opacity-60 shrink-0">Filtrar:</span>
+                {recipeCategories.map((cat: string) => {
+                  const count =
+                    cat === "TODAS"
+                      ? recetas.length
+                      : recetas.filter((r: any) => getRecipeCategoryGroup(r) === cat).length;
+                  return (
+                    <button
+                      key={cat}
+                      onClick={() => setSelectedRecipeCategory(cat)}
+                      className={`btn btn-xs rounded-lg gap-1.5 shrink-0 ${
+                        selectedRecipeCategory === cat
+                          ? "btn-success text-white font-bold shadow-sm"
+                          : "btn-ghost"
+                      }`}
+                    >
+                      <span>{cat}</span>
+                      <span
+                        className={`badge badge-xs px-1 font-bold ${
+                          selectedRecipeCategory === cat
+                            ? "bg-white/20 text-white border-0"
+                            : "bg-base-200 text-base-content/70 border-0"
+                        }`}
+                      >
+                        {count}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
 
               {/* Grid de Recetas (Mínimo 20) */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                {filteredRecipes.map((receta: any) => {
-                  const isExpanded = openRecipeId === receta.id;
+                {filteredRecipes.map((receta: any, idx: number) => {
+                  const recipeKey = getRecipeKey(receta, idx);
+                  const isExpanded = openRecipeId === recipeKey;
                   const tieneDetalle = Array.isArray(receta.ingredientesDetalle) && receta.ingredientesDetalle.length > 0;
                   const tieneMacros = receta.macrosPorcion && typeof receta.macrosPorcion.caloriasKcal === "number";
-                  const porcionTxt = receta.porcion?.descripcion || (receta.porciones ? `${receta.porciones} porción` : "1 porción");
+                  const porcionTxt = receta.porcion?.descripcion || (receta.porciones ? `${receta.porciones} porción${receta.porciones > 1 ? "es" : ""}` : "1 porción");
+                  const nombreReceta = receta.nombre || receta.nombreReceta || `Receta #${idx + 1}`;
+                  const momentoBadge = getRecipeMomentLabel(receta);
 
                   return (
                     <div
-                      key={receta.id}
+                      key={recipeKey}
                       className="bg-base-100 border border-base-200 rounded-2xl p-4 shadow-sm hover:border-success/40 transition-all flex flex-col justify-between space-y-3"
                     >
                       <div className="space-y-2.5">
                         <div className="flex items-start justify-between gap-2">
                           <div>
                             <span className="badge badge-success/15 text-success font-bold badge-xs">
-                              {receta.momentoDelDia || "Comida"}
+                              {momentoBadge}
                             </span>
-                            <h5 className="font-bold text-sm mt-1">{receta.nombre}</h5>
+                            <h5 className="font-bold text-sm mt-1">{nombreReceta}</h5>
                           </div>
                           <div className="text-right shrink-0 text-[11px] opacity-70">
                             {receta.tiempoPreparacionMinutos && <span>⏱️ {receta.tiempoPreparacionMinutos} min</span>}
@@ -457,10 +524,12 @@ export default function ProposalViewerModal({
 
                         {/* Ingredientes Estructurados */}
                         <div className="text-xs bg-base-200/40 p-2.5 rounded-xl">
-                          <span className="font-bold text-[10px] uppercase text-success block">Ingredientes:</span>
+                          <span className="font-bold text-[10px] uppercase text-success block">
+                            Ingredientes {isExpanded ? `(${tieneDetalle ? receta.ingredientesDetalle.length : (receta.ingredientes?.length || 0)})` : ""}:
+                          </span>
                           {tieneDetalle ? (
                             <ul className="mt-1 space-y-1 text-base-content/85">
-                              {receta.ingredientesDetalle.slice(0, isExpanded ? 50 : 3).map((ing: any, iIdx: number) => (
+                              {(isExpanded ? receta.ingredientesDetalle : receta.ingredientesDetalle.slice(0, 3)).map((ing: any, iIdx: number) => (
                                 <li key={iIdx} className="text-[11px] flex items-center justify-between">
                                   <span>• {ing.nombre}</span>
                                   <span className="font-bold text-primary text-[10px]">{ing.cantidad} {ing.unidad}</span>
@@ -474,13 +543,19 @@ export default function ProposalViewerModal({
                             </ul>
                           ) : (
                             <ul className="mt-1 space-y-0.5 text-base-content/80 list-disc list-inside">
-                              {receta.ingredientes?.slice(0, isExpanded ? 50 : 3).map((ing: string, iIdx: number) => (
-                                <li key={iIdx} className="text-[11px]">{ing}</li>
-                              ))}
-                              {!isExpanded && receta.ingredientes?.length > 3 && (
-                                <li className="text-[10px] text-primary list-none font-semibold">
-                                  + {receta.ingredientes.length - 3} ingredientes más...
-                                </li>
+                              {Array.isArray(receta.ingredientes) ? (
+                                <>
+                                  {(isExpanded ? receta.ingredientes : receta.ingredientes.slice(0, 3)).map((ing: string, iIdx: number) => (
+                                    <li key={iIdx} className="text-[11px]">{ing}</li>
+                                  ))}
+                                  {!isExpanded && receta.ingredientes.length > 3 && (
+                                    <li className="text-[10px] text-primary list-none font-semibold">
+                                      + {receta.ingredientes.length - 3} ingredientes más...
+                                    </li>
+                                  )}
+                                </>
+                              ) : (
+                                <li className="text-[11px]">{receta.ingredientes || "Ingredientes no especificados"}</li>
                               )}
                             </ul>
                           )}
@@ -513,14 +588,25 @@ export default function ProposalViewerModal({
                           <div className="space-y-2 pt-2 border-t border-base-200 text-xs">
                             <div>
                               <span className="font-bold text-[10px] uppercase text-primary block">Preparación:</span>
-                              <ol className="mt-1 space-y-1 list-decimal list-inside text-base-content/80 text-[11px]">
-                                {receta.instrucciones?.map((paso: string, pIdx: number) => (
-                                  <li key={pIdx}>{paso}</li>
-                                ))}
-                              </ol>
+                              {Array.isArray(receta.instrucciones) ? (
+                                <ol className="mt-1 space-y-1 list-decimal list-inside text-base-content/80 text-[11px]">
+                                  {receta.instrucciones.map((paso: string, pIdx: number) => (
+                                    <li key={pIdx}>{paso}</li>
+                                  ))}
+                                </ol>
+                              ) : (
+                                <p className="mt-1 text-[11px] text-base-content/80">
+                                  {receta.instrucciones || "Instrucciones según guía estándar."}
+                                </p>
+                              )}
                             </div>
+                            {receta.opcionesSustitucion && (
+                              <div className="bg-info/10 p-2 rounded-lg text-info text-[11px] border border-info/20">
+                                <strong>Sustituciones:</strong> {receta.opcionesSustitucion}
+                              </div>
+                            )}
                             {receta.beneficioClave && (
-                              <div className="bg-success/10 p-2 rounded-lg text-success text-[11px]">
+                              <div className="bg-success/10 p-2 rounded-lg text-success text-[11px] border border-success/20">
                                 <strong>Beneficio:</strong> {receta.beneficioClave}
                               </div>
                             )}
@@ -529,7 +615,7 @@ export default function ProposalViewerModal({
                       </div>
 
                       <button
-                        onClick={() => setOpenRecipeId(isExpanded ? null : receta.id)}
+                        onClick={() => setOpenRecipeId(isExpanded ? null : recipeKey)}
                         className="btn btn-ghost btn-xs w-full mt-3 text-primary"
                       >
                         {isExpanded ? "Ocultar preparación" : "Ver preparación completa"}
