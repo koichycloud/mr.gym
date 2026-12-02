@@ -2,12 +2,54 @@
 
 import React, { useState, useEffect, useCallback, useRef, Component, ErrorInfo, ReactNode } from 'react'
 import { validateKioskAccess, AccessResult } from '../actions/kiosco'
-import { CheckCircle, XCircle, AlertTriangle, ScanLine, Dumbbell, DoorOpen, Clock, Keyboard } from 'lucide-react'
+import {
+  classifyKioskCommunicationError,
+  canTriggerAutoReload,
+  markAutoReloadAttempt,
+  clearAutoReloadGuard,
+} from '@/lib/kiosco-error'
+import { CheckCircle, XCircle, AlertTriangle, ScanLine, Dumbbell, DoorOpen, Clock, Keyboard, RefreshCw, WifiOff, ServerCrash } from 'lucide-react'
 
-type KioskState = 'IDLE' | 'LOADING' | 'SUCCESS' | 'SUCCESS_EXIT' | 'ERROR_NOT_FOUND' | 'ERROR_EXPIRED' | 'ERROR_PASSBACK' | 'ERROR_CONNECTION' | 'SCREENSAVER'
+type KioskState =
+  | 'IDLE'
+  | 'LOADING'
+  | 'SUCCESS'
+  | 'SUCCESS_EXIT'
+  | 'ERROR_NOT_FOUND'
+  | 'ERROR_EXPIRED'
+  | 'ERROR_PASSBACK'
+  | 'ERROR_CONNECTION'
+  | 'ERROR_SERVER'
+  | 'ERROR_VERSION_MISMATCH'
+  | 'SCREENSAVER'
 
 const IDLE_TIMEOUT_MS = 5 * 60 * 1000 // 5 minutos
+const VERSION_CHECK_INTERVAL_MS = 5 * 60 * 1000 // 5 minutos
 const DISPLAY_SECONDS = 5 // Segundos en pantalla antes de regresar a IDLE
+
+/**
+ * Purga exclusivamente cachés estáticos obsoletos (Cache Storage) y solicita actualización del SW.
+ * Nunca borra cookies, localStorage ni IndexedDB.
+ */
+async function refreshObsoleteStaticCachesAndSW(): Promise<void> {
+  try {
+    if (typeof window !== 'undefined' && 'caches' in window) {
+      const names = await window.caches.keys()
+      await Promise.all(names.map((name) => window.caches.delete(name)))
+    }
+  } catch {
+    // Ignorar si Cache Storage no está disponible
+  }
+
+  try {
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      const registrations = await navigator.serviceWorker.getRegistrations()
+      await Promise.all(registrations.map((reg) => reg.update().catch(() => {})))
+    }
+  } catch {
+    // Ignorar si Service Worker no está disponible
+  }
+}
 
 // --- ERROR BOUNDARY PARA PREVENIR PANTALLAS BLANCAS ---
 interface ErrorBoundaryProps {
@@ -16,22 +58,43 @@ interface ErrorBoundaryProps {
 
 interface ErrorBoundaryState {
   hasError: boolean;
+  isVersionMismatch: boolean;
 }
 
 class KioscoErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
   public state: ErrorBoundaryState = {
-    hasError: false
+    hasError: false,
+    isVersionMismatch: false,
   };
 
-  public static getDerivedStateFromError(_: Error): ErrorBoundaryState {
-    return { hasError: true };
+  public static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    const classified = classifyKioskCommunicationError(error);
+    return {
+      hasError: true,
+      isVersionMismatch: classified.type === 'VERSION_MISMATCH',
+    };
   }
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
-    console.error("Uncaught error in Kiosco (recovering internally):", error, errorInfo);
-    // Recuperación interna de la SPA sin recarga destructiva de página
+    console.error("Uncaught error in Kiosco:", error, errorInfo);
+    const classified = classifyKioskCommunicationError(error);
+    if (
+      classified.type === 'VERSION_MISMATCH' &&
+      typeof window !== 'undefined' &&
+      canTriggerAutoReload(window.sessionStorage)
+    ) {
+      markAutoReloadAttempt(window.sessionStorage);
+      refreshObsoleteStaticCachesAndSW().finally(() => {
+        setTimeout(() => {
+          window.location.replace(`/kiosco?v=${Date.now()}`);
+        }, 1500);
+      });
+      return;
+    }
+
+    // Recuperación interna de la SPA sin bucle destructivo
     setTimeout(() => {
-      this.setState({ hasError: false });
+      this.setState({ hasError: false, isVersionMismatch: false });
     }, 4000);
   }
 
@@ -39,11 +102,17 @@ class KioscoErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySta
     if (this.state.hasError) {
       return (
         <div className="min-h-screen bg-black flex flex-col items-center justify-center text-center p-8 select-none">
-          <div className="animate-pulse text-amber-500 mb-8">
+          <div className={`animate-pulse mb-8 ${this.state.isVersionMismatch ? 'text-sky-400' : 'text-amber-500'}`}>
             <Dumbbell size={120} className="mx-auto animate-spin" style={{ animationDuration: '3s' }} />
           </div>
-          <h1 className="text-4xl font-black text-white mb-4 uppercase tracking-tighter">Recuperando Kiosco</h1>
-          <p className="text-zinc-500 text-lg">Restableciendo pantalla de acceso de forma segura...</p>
+          <h1 className="text-4xl font-black text-white mb-4 uppercase tracking-tighter">
+            {this.state.isVersionMismatch ? 'Actualizando Kiosco' : 'Recuperando Kiosco'}
+          </h1>
+          <p className="text-zinc-400 text-lg">
+            {this.state.isVersionMismatch
+              ? 'Se detectó una nueva versión del sistema. Recargando pantalla...'
+              : 'Restableciendo pantalla de acceso de forma segura...'}
+          </p>
         </div>
       );
     }
@@ -52,12 +121,17 @@ class KioscoErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySta
   }
 }
 
-function KioscoClientContent() {
+interface KioscoClientProps {
+  serverDeploymentId?: string;
+}
+
+function KioscoClientContent({ serverDeploymentId = 'local' }: KioscoClientProps) {
     const [state, setState] = useState<KioskState>('IDLE')
     const [result, setResult] = useState<AccessResult | null>(null)
     const [timeLeft, setTimeLeft] = useState<number>(0)
     const [selectedMode, setSelectedMode] = useState<'ENTRADA' | 'SALIDA' | 'AUTO'>('AUTO')
     const [attemptedCode, setAttemptedCode] = useState<string>('')
+    const [versionReloadPending, setVersionReloadPending] = useState<boolean>(false)
     
     const [inputFeedback, setInputFeedback] = useState(false)
     
@@ -65,10 +139,31 @@ function KioscoClientContent() {
     const idleTimerRef = useRef<NodeJS.Timeout | null>(null)
     const typingTimeoutRef = useRef<NodeJS.Timeout | null>(null)
     const inputRef = useRef<HTMLInputElement>(null)
+    const stateRef = useRef<KioskState>('IDLE')
     
     const isProcessingRef = useRef(false)
     const feedbackRef = useRef(false)
     const lastScanDataRef = useRef<{ code: string; time: number } | null>(null)
+
+    useEffect(() => {
+        stateRef.current = state
+    }, [state])
+
+    const triggerControlledVersionReload = useCallback((): boolean => {
+        if (typeof window === 'undefined') return false
+        if (!canTriggerAutoReload(window.sessionStorage)) {
+            setVersionReloadPending(false)
+            return false
+        }
+        markAutoReloadAttempt(window.sessionStorage)
+        setVersionReloadPending(true)
+        refreshObsoleteStaticCachesAndSW().finally(() => {
+            setTimeout(() => {
+                window.location.replace(`/kiosco?v=${Date.now()}`)
+            }, 1500)
+        })
+        return true
+    }, [])
 
     const returnToIdle = useCallback(() => {
         setState('IDLE')
@@ -147,6 +242,9 @@ function KioscoClientContent() {
 
         try {
             const scanResult = await validateKioskAccess(code, selectedMode)
+            if (typeof window !== 'undefined') {
+                clearAutoReloadGuard(window.sessionStorage)
+            }
             
             if (scanResult.success && scanResult.message === 'PERSONAL_REDIRECT') {
                 window.location.href = `/kiosco-personal?code=${encodeURIComponent(code)}&t=${Date.now()}`;
@@ -172,14 +270,32 @@ function KioscoClientContent() {
             startCountdown()
 
         } catch (error) {
-            console.error("[KIOSCO] Error de comunicación con servidor (SPA preservada):", error)
-            setResult({ success: false, message: 'Problema de conexión con el servidor. Reintentando...', reason: 'NOT_FOUND' })
-            setState('ERROR_CONNECTION')
-            startCountdown()
+            const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true
+            const classified = classifyKioskCommunicationError(error, isOnline)
+
+            if (classified.type === 'VERSION_MISMATCH') {
+                console.warn("[KIOSCO] Desajuste de versión / Server Action detectado:", error)
+                setResult({ success: false, message: classified.userMessage, reason: 'NOT_FOUND' })
+                setState('ERROR_VERSION_MISMATCH')
+                const willReload = triggerControlledVersionReload()
+                if (!willReload) {
+                    startCountdown()
+                }
+            } else if (classified.type === 'NETWORK_ERROR') {
+                console.error("[KIOSCO] Error de red detectado (SPA preservada):", error)
+                setResult({ success: false, message: classified.userMessage, reason: 'NOT_FOUND' })
+                setState('ERROR_CONNECTION')
+                startCountdown()
+            } else {
+                console.error("[KIOSCO] Error interno del servidor detectado (SPA preservada):", error)
+                setResult({ success: false, message: classified.userMessage, reason: 'NOT_FOUND' })
+                setState('ERROR_SERVER')
+                startCountdown()
+            }
         } finally {
             isProcessingRef.current = false
         }
-    }, [startCountdown, selectedMode])
+    }, [startCountdown, selectedMode, triggerControlledVersionReload])
 
     useEffect(() => {
         resetIdleTimer()
@@ -201,16 +317,58 @@ function KioscoClientContent() {
         }
     }, [resetIdleTimer])
 
-    // --- ESCUCHA DE ERRORES DE RED Y PROTECCIÓN DE LA SPA ---
+    // --- MONITOR PASIVO DE VERSIÓN DE DESPLIEGUE Y LIMPIEZA DE SW OBSOLETO ---
+    useEffect(() => {
+        // Actualizar Service Worker en segundo plano sin afectar cookies/localStorage/IndexedDB
+        if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+            navigator.serviceWorker.getRegistrations().then((regs) => {
+                regs.forEach((reg) => reg.update().catch(() => {}))
+            }).catch(() => {})
+        }
+
+        if (!serverDeploymentId || serverDeploymentId === 'local') return
+
+        const checkDeploymentVersion = async () => {
+            if (isProcessingRef.current) return
+            if (stateRef.current !== 'IDLE' && stateRef.current !== 'SCREENSAVER') return
+            try {
+                const res = await fetch('/kiosco/version', { cache: 'no-store' })
+                if (!res.ok) return
+                const data = await res.json()
+                if (data?.ok && data?.deploymentId && data.deploymentId !== serverDeploymentId) {
+                    console.info('[KIOSCO] Nueva versión detectada en servidor; aplicando recarga controlada.')
+                    setState('ERROR_VERSION_MISMATCH')
+                    triggerControlledVersionReload()
+                }
+            } catch {
+                // Fallo silencioso de red durante verificación pasiva: no interrumpir la pantalla
+            }
+        }
+
+        const intervalId = setInterval(checkDeploymentVersion, VERSION_CHECK_INTERVAL_MS)
+        return () => clearInterval(intervalId)
+    }, [serverDeploymentId, triggerControlledVersionReload])
+
+    // --- ESCUCHA DE ERRORES GLOBALES Y RECUPERACIÓN ANTE DESAJUSTE DE VERSIÓN ---
     useEffect(() => {
         const handleGlobalError = (event: ErrorEvent) => {
-            console.error("[KIOSCO] Error global capturado (SPA preservada):", event.error || event.message);
+            const classified = classifyKioskCommunicationError(event.error || event.message);
+            console.error("[KIOSCO] Error global capturado:", event.error || event.message);
             isProcessingRef.current = false;
+            if (classified.type === 'VERSION_MISMATCH') {
+                setState('ERROR_VERSION_MISMATCH');
+                triggerControlledVersionReload();
+            }
         };
 
         const handleUnhandledRejection = (event: PromiseRejectionEvent) => {
-            console.error("[KIOSCO] Promesa no capturada (SPA preservada):", event.reason);
+            const classified = classifyKioskCommunicationError(event.reason);
+            console.error("[KIOSCO] Promesa no capturada:", event.reason);
             isProcessingRef.current = false;
+            if (classified.type === 'VERSION_MISMATCH') {
+                setState('ERROR_VERSION_MISMATCH');
+                triggerControlledVersionReload();
+            }
         };
 
         window.addEventListener('error', handleGlobalError)
@@ -220,7 +378,7 @@ function KioscoClientContent() {
             window.removeEventListener('error', handleGlobalError)
             window.removeEventListener('unhandledrejection', handleUnhandledRejection)
         };
-    }, []);
+    }, [triggerControlledVersionReload]);
 
     const focusInput = useCallback(() => {
         if (inputRef.current) {
@@ -241,8 +399,8 @@ function KioscoClientContent() {
     }, [focusInput])
 
     const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-        // Despertar de protector de pantalla o error de conexión ante cualquier tecla
-        setState(prev => (prev === 'SCREENSAVER' || prev === 'ERROR_CONNECTION') ? 'IDLE' : prev)
+        // Despertar de protector de pantalla o errores recuperables ante cualquier tecla
+        setState(prev => (prev === 'SCREENSAVER' || prev === 'ERROR_CONNECTION' || prev === 'ERROR_SERVER') ? 'IDLE' : prev)
         resetIdleTimer()
 
         // Feedback de tecla recibida
@@ -424,19 +582,59 @@ function KioscoClientContent() {
             )
         }
 
+        if (state === 'ERROR_VERSION_MISMATCH') {
+            return (
+                <div className="flex flex-col items-center justify-center text-sky-400 text-center animate-in fade-in slide-in-from-top-10 px-8">
+                    <RefreshCw size={150} className={`mb-8 text-sky-400 drop-shadow-lg ${versionReloadPending ? 'animate-spin' : ''}`} />
+                    <h1 className="text-[5rem] leading-none font-black text-sky-300 mb-6 drop-shadow-md uppercase">
+                        ACTUALIZANDO KIOSCO
+                    </h1>
+                    <div className="bg-zinc-900/90 px-12 py-8 rounded-3xl border-2 border-sky-500/40 flex flex-col items-center max-w-4xl">
+                        <p className="text-4xl text-sky-200 font-semibold tracking-wide mb-4">
+                            Se detectó una versión anterior del cliente en esta pantalla
+                        </p>
+                        <p className="text-2xl text-white/70 font-medium">
+                            {versionReloadPending
+                                ? 'Actualizando automáticamente a la versión vigente...'
+                                : 'Recarga automática ya intentada. Cierra y vuelve a abrir el kiosco para completar la actualización.'}
+                        </p>
+                    </div>
+                </div>
+            )
+        }
+
+        if (state === 'ERROR_SERVER') {
+            return (
+                <div className="flex flex-col items-center justify-center text-rose-400 text-center animate-in fade-in slide-in-from-top-10 px-8">
+                    <ServerCrash size={150} className="mb-8 text-rose-400 drop-shadow-lg" />
+                    <h1 className="text-[5rem] leading-none font-black text-rose-400 mb-6 drop-shadow-md uppercase">
+                        ERROR DEL SERVIDOR
+                    </h1>
+                    <div className="bg-zinc-900/90 px-12 py-8 rounded-3xl border-2 border-rose-500/40 flex flex-col items-center max-w-4xl">
+                        <p className="text-4xl text-rose-200 font-semibold tracking-wide mb-4">
+                            {result?.message || 'El servidor devolvió un error temporal al validar el acceso.'}
+                        </p>
+                        <p className="text-2xl text-white/60 font-medium">
+                            El kiosco permanece activo. Intenta escanear tu código nuevamente en unos segundos.
+                        </p>
+                    </div>
+                </div>
+            )
+        }
+
         if (state === 'ERROR_CONNECTION') {
             return (
                 <div className="flex flex-col items-center justify-center text-amber-500 text-center animate-in fade-in slide-in-from-top-10 px-8">
-                    <AlertTriangle size={160} className="mb-8 text-amber-400 drop-shadow-lg animate-pulse" />
+                    <WifiOff size={150} className="mb-8 text-amber-400 drop-shadow-lg animate-pulse" />
                     <h1 className="text-[5.5rem] leading-none font-black text-amber-400 mb-6 drop-shadow-md">
-                        RECONECTANDO
+                        SIN CONEXIÓN
                     </h1>
                     <div className="bg-zinc-900/90 px-12 py-8 rounded-3xl border-2 border-amber-500/40 flex flex-col items-center max-w-4xl">
                         <p className="text-4xl text-amber-200 font-semibold tracking-wide mb-4">
-                            Problema de conexión con el servidor
+                            {result?.message || 'No se pudo conectar con el servidor'}
                         </p>
                         <p className="text-2xl text-white/60 font-medium">
-                            El kiosco permanece activo. Por favor escanea tu código nuevamente.
+                            Verifica la red del kiosco y vuelve a escanear tu código.
                         </p>
                     </div>
                 </div>
@@ -481,10 +679,16 @@ function KioscoClientContent() {
         if (state === 'ERROR_EXPIRED') return 'bg-gradient-to-b from-red-950 via-red-900 to-black'
         if (state === 'ERROR_NOT_FOUND') return 'bg-gradient-to-b from-orange-950 via-orange-900 to-black'
         if (state === 'ERROR_PASSBACK') return 'bg-gradient-to-b from-yellow-950 via-yellow-900 to-black'
+        if (state === 'ERROR_VERSION_MISMATCH') return 'bg-gradient-to-b from-sky-950 via-slate-900 to-black'
+        if (state === 'ERROR_SERVER') return 'bg-gradient-to-b from-rose-950 via-zinc-950 to-black'
         if (state === 'ERROR_CONNECTION') return 'bg-gradient-to-b from-amber-950 via-amber-900 to-black'
         if (state === 'SCREENSAVER') return 'bg-black'
         return 'bg-gradient-to-br from-[#4a2e15] via-[#241306] to-[#0a0502]'
     }
+
+    const shortBuildTag = serverDeploymentId && serverDeploymentId !== 'local'
+        ? serverDeploymentId.slice(-8)
+        : 'local'
 
     return (
         <div className={`min-h-screen w-full relative flex flex-col items-center justify-center overflow-hidden transition-colors duration-1000 select-none ${getBgColor()}`}>
@@ -520,8 +724,8 @@ function KioscoClientContent() {
 
                 {renderContent()}
                 
-                <div className="fixed bottom-4 right-4 text-white/5 text-[10px] z-50">
-                    Modo Kiosco Activo | V1.3
+                <div className="fixed bottom-4 right-4 text-white/10 text-[10px] z-50 font-mono">
+                    Modo Kiosco Activo | V1.4 ({shortBuildTag})
                 </div>
 
                 {/* Input oculto para escaneo por hardware */}
@@ -538,10 +742,10 @@ function KioscoClientContent() {
     )
 }
 
-export default function KioscoClient() {
+export default function KioscoClient({ serverDeploymentId }: KioscoClientProps) {
   return (
     <KioscoErrorBoundary>
-      <KioscoClientContent />
+      <KioscoClientContent serverDeploymentId={serverDeploymentId} />
     </KioscoErrorBoundary>
   )
 }
