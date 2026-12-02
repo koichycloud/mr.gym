@@ -1,5 +1,10 @@
 import { GoogleGenAI, Type } from "@google/genai";
-import { AIPlanningProvider, AIProviderResponse, AIProviderMetrics } from "./types";
+import {
+  AIPlanningProvider,
+  AIProviderResponse,
+  AIProviderMetrics,
+  AIProviderErrorCode,
+} from "./types";
 import { PlanningAIInput } from "../validations";
 
 /**
@@ -235,7 +240,201 @@ export const PLANNING_AI_RESPONSE_SCHEMA = {
   ],
 };
 
-import { getAIConfig } from "./config";
+import {
+  getAIConfig,
+  getAIDiagnostics,
+  isLocalDevEnvironment,
+  isPreviewEnvironment,
+  isVercelProductionEnvironment,
+  isGeminiProductionFlagEnabled,
+} from "./config";
+
+export interface GeminiClientLike {
+  models: {
+    generateContent(params: {
+      model: string;
+      contents: string;
+      config?: Record<string, any>;
+    }): Promise<{
+      text?: string;
+      usageMetadata?: {
+        promptTokenCount?: number;
+        candidatesTokenCount?: number;
+      };
+    }>;
+  };
+}
+
+export interface ClassifiedGeminiError {
+  code: AIProviderErrorCode;
+  httpStatus?: number;
+  isTimeout: boolean;
+  userMessage: string;
+}
+
+function extractHttpStatus(error: any, errorMsg: string): number | undefined {
+  const candidates = [
+    error?.status,
+    error?.statusCode,
+    error?.code,
+    error?.error?.code,
+    error?.response?.status,
+  ];
+  for (const c of candidates) {
+    if (typeof c === "number" && Number.isInteger(c) && c >= 400 && c <= 599) {
+      return c;
+    }
+  }
+  const jsonCodeMatch = errorMsg.match(/"code"\s*:\s*(4\d\d|5\d\d)\b/);
+  if (jsonCodeMatch) {
+    return Number(jsonCodeMatch[1]);
+  }
+  const bracketStatusMatch = errorMsg.match(/\[(\d{3})\s+[^\]]+\]/);
+  if (bracketStatusMatch) {
+    const parsed = Number(bracketStatusMatch[1]);
+    if (parsed >= 400 && parsed <= 599) return parsed;
+  }
+  return undefined;
+}
+
+/**
+ * Clasifica errores del SDK de Gemini en categorías controladas y seguras para el cliente.
+ * Nunca expone claves API, tokens, stack traces ni mensajes técnicos crudos al navegador.
+ */
+export function classifyGeminiError(
+  error: any,
+  timeoutMs: number
+): ClassifiedGeminiError {
+  const errorMsg = String(error?.message || error?.name || "");
+  const causeCode = String(error?.cause?.code || error?.code || "").toUpperCase();
+  const httpStatus = extractHttpStatus(error, errorMsg);
+
+  const isTimeout =
+    error?.name === "AbortError" ||
+    causeCode === "ETIMEDOUT" ||
+    causeCode === "UND_ERR_CONNECT_TIMEOUT" ||
+    causeCode === "UND_ERR_HEADERS_TIMEOUT" ||
+    /\babort(ed)?\b|\btimeout\b|timed\s*out/i.test(errorMsg);
+
+  if (isTimeout) {
+    return {
+      code: "TIMEOUT",
+      httpStatus,
+      isTimeout: true,
+      userMessage: `Tiempo de espera agotado (${Math.round(timeoutMs / 1000)}s) al comunicarse con el servicio de Gemini.`,
+    };
+  }
+
+  // Autenticación / permisos (401/403 y 400 API_KEY_INVALID de Google)
+  if (
+    httpStatus === 401 ||
+    httpStatus === 403 ||
+    /api[_\s]*key[_\s]*(not[_\s]*valid|invalid)|unauthenticated|permission[_\s]*denied|\b401\b|\b403\b/i.test(
+      errorMsg
+    )
+  ) {
+    return {
+      code: "AUTH_ERROR",
+      httpStatus: httpStatus ?? 401,
+      isTimeout: false,
+      userMessage:
+        "Error de autenticación o permisos con el servicio de Gemini (401/403). Verifique la credencial configurada en el servidor.",
+    };
+  }
+
+  // Modelo o recurso no encontrado (404)
+  if (
+    httpStatus === 404 ||
+    /not[_\s]*found|is not found for api version|\b404\b/i.test(errorMsg)
+  ) {
+    return {
+      code: "MODEL_NOT_FOUND",
+      httpStatus: 404,
+      isTimeout: false,
+      userMessage:
+        "El modelo o recurso configurado para Gemini no fue encontrado (404). Verifique la configuración del modelo en el servidor.",
+    };
+  }
+
+  // Límite de solicitudes o cuota (429) — no asumir recuperación automática
+  if (
+    httpStatus === 429 ||
+    /resource[_\s]*exhausted|\bquota\b|rate[_\s]*limit|too[_\s]*many[_\s]*requests|\b429\b/i.test(
+      errorMsg
+    )
+  ) {
+    return {
+      code: "RATE_LIMIT",
+      httpStatus: 429,
+      isTimeout: false,
+      userMessage:
+        "Límite de solicitudes o cuota alcanzado en la API de Gemini (429). Revise la cuota disponible del proyecto antes de reintentar.",
+    };
+  }
+
+  // Servicio temporalmente no disponible (503)
+  if (
+    httpStatus === 503 ||
+    /\bunavailable\b|overloaded|\b503\b/i.test(errorMsg)
+  ) {
+    return {
+      code: "SERVICE_UNAVAILABLE",
+      httpStatus: 503,
+      isTimeout: false,
+      userMessage:
+        "El servicio de Gemini se encuentra temporalmente no disponible (503). Intente nuevamente más tarde.",
+    };
+  }
+
+  // Solicitud inválida (400)
+  if (
+    httpStatus === 400 ||
+    /invalid[_\s]*argument|failed[_\s]*precondition|bad[_\s]*request|\b400\b/i.test(
+      errorMsg
+    )
+  ) {
+    return {
+      code: "INVALID_REQUEST",
+      httpStatus: 400,
+      isTimeout: false,
+      userMessage:
+        "Solicitud inválida al servicio de Gemini (400). Verifique la configuración y los parámetros de generación.",
+    };
+  }
+
+  // Error de conexión / red
+  const networkCodes = new Set([
+    "ECONNREFUSED",
+    "ECONNRESET",
+    "ENOTFOUND",
+    "EAI_AGAIN",
+    "ENETUNREACH",
+    "EHOSTUNREACH",
+    "UND_ERR_SOCKET",
+  ]);
+  if (
+    networkCodes.has(causeCode) ||
+    /fetch failed|econnrefused|econnreset|enotfound|eai_again|enetunreach|ehostunreach|socket hang up|network\s*error/i.test(
+      errorMsg
+    )
+  ) {
+    return {
+      code: "CONNECTION_ERROR",
+      httpStatus,
+      isTimeout: false,
+      userMessage:
+        "Error de conexión al comunicarse con el servicio de Gemini. Verifique la conectividad del servidor e intente nuevamente.",
+    };
+  }
+
+  return {
+    code: "PROVIDER_ERROR",
+    httpStatus,
+    isTimeout: false,
+    userMessage:
+      "Error inesperado al comunicarse con el servicio de Gemini. Consulte los registros diagnósticos del servidor.",
+  };
+}
 
 /**
  * Proveedor real de planificación personalizada utilizando el SDK oficial @google/genai
@@ -245,24 +444,92 @@ export class GeminiAIPlanningProvider implements AIPlanningProvider {
   public readonly name: string;
   private readonly apiKey: string | null;
   private readonly timeoutMs: number;
+  private readonly clientOverride?: GeminiClientLike;
 
-  constructor(apiKey?: string, timeoutMs?: number, modelName?: string) {
+  constructor(
+    apiKey?: string,
+    timeoutMs?: number,
+    modelName?: string,
+    clientOverride?: GeminiClientLike
+  ) {
     const config = getAIConfig();
     // Sanitización defensiva: eliminar CR/LF y espacios que puedan contaminar el nombre del modelo
     this.name = (modelName || config.model || "gemini-3.6-flash").trim();
-    this.apiKey = apiKey !== undefined ? apiKey : (process.env.GEMINI_API_KEY || null);
+    const resolvedKey = apiKey !== undefined ? apiKey : process.env.GEMINI_API_KEY;
+    this.apiKey = resolvedKey && resolvedKey.trim().length > 0 ? resolvedKey.trim() : null;
     this.timeoutMs = typeof timeoutMs === "number" ? timeoutMs : config.timeoutMs;
+    this.clientOverride = clientOverride;
   }
 
   async generateStructuredPlan(
     input: PlanningAIInput,
     prompt: { systemPrompt: string; userPrompt: string }
   ): Promise<AIProviderResponse> {
-    // 1. Verificación de API Key
-    if (!this.apiKey || this.apiKey.trim() === "") {
+    // 1. Verificación estricta de autorización de entorno (Preview siempre bloqueado; Production requiere habilitación explícita)
+    if (isPreviewEnvironment()) {
+      console.warn("[AI][GeminiProvider] Ejecución bloqueada en entorno Preview", {
+        errorCode: "BLOCKED_PRODUCTION",
+        environmentType: "preview",
+        model: this.name,
+      });
       return {
         success: false,
-        error: "Falta configuración de GEMINI_API_KEY. Configure la clave privada en las variables de entorno para habilitar llamadas reales.",
+        errorCode: "BLOCKED_PRODUCTION",
+        error:
+          "Bloqueo de seguridad: El proveedor Gemini real está deshabilitado en entornos Preview de Vercel.",
+      };
+    }
+
+    const isLocalDev = isLocalDevEnvironment();
+
+    if (!isLocalDev) {
+      const rawProvider = (process.env.AI_PROVIDER || "").toLowerCase().trim();
+      const prodAuthorized =
+        isVercelProductionEnvironment() &&
+        isGeminiProductionFlagEnabled() &&
+        rawProvider === "gemini";
+
+      if (!prodAuthorized) {
+        const diag = getAIDiagnostics();
+        console.warn("[AI][GeminiProvider] Ejecución bloqueada en entorno no local", {
+          errorCode: "BLOCKED_PRODUCTION",
+          environmentType: diag.environmentType,
+          isProductionFlagEnabled: diag.isProductionFlagEnabled,
+          activeProvider: diag.activeProvider,
+          model: this.name,
+        });
+        return {
+          success: false,
+          errorCode: "BLOCKED_PRODUCTION",
+          error:
+            "Bloqueo de seguridad: Gemini real en producción requiere habilitación explícita (NODE_ENV=production, VERCEL_ENV=production, AI_PROVIDER=gemini y AI_GEMINI_PRODUCTION_ENABLED=true).",
+        };
+      }
+
+      // En Production exigir explícitamente la variable server-side GEMINI_API_KEY
+      const serverKeyConfigured = Boolean(
+        process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim().length > 0
+      );
+      if (!serverKeyConfigured || !this.apiKey) {
+        console.warn("[AI][GeminiProvider] Ejecución detenida por credencial faltante en Production", {
+          errorCode: "MISSING_KEY",
+          environmentType: "production",
+          model: this.name,
+        });
+        return {
+          success: false,
+          errorCode: "MISSING_KEY",
+          error:
+            "Falta configuración de GEMINI_API_KEY. Configure la clave privada en las variables de entorno del servidor para habilitar llamadas reales.",
+        };
+      }
+    } else if (!this.apiKey) {
+      // 2. Verificación de API Key en desarrollo local
+      return {
+        success: false,
+        errorCode: "MISSING_KEY",
+        error:
+          "Falta configuración de GEMINI_API_KEY. Configure la clave privada en las variables de entorno del servidor para habilitar llamadas reales.",
       };
     }
 
@@ -273,7 +540,8 @@ export class GeminiAIPlanningProvider implements AIPlanningProvider {
     }, this.timeoutMs);
 
     try {
-      const ai = new GoogleGenAI({ apiKey: this.apiKey });
+      const ai: GeminiClientLike =
+        this.clientOverride ?? new GoogleGenAI({ apiKey: this.apiKey });
 
       // Llamada oficial client.models.generateContent con Structured Output y cancelación real
       const response = await ai.models.generateContent({
@@ -295,8 +563,14 @@ export class GeminiAIPlanningProvider implements AIPlanningProvider {
 
       const rawText = response.text;
       if (!rawText) {
+        console.warn("[AI][GeminiProvider] Respuesta vacía del proveedor Gemini", {
+          errorCode: "EMPTY_RESPONSE",
+          model: this.name,
+          elapsedMs: elapsedTime,
+        });
         return {
           success: false,
+          errorCode: "EMPTY_RESPONSE",
           error: "El proveedor Gemini no devolvió contenido en la respuesta.",
           metrics: {
             tiempoGeneracionMs: elapsedTime,
@@ -318,39 +592,23 @@ export class GeminiAIPlanningProvider implements AIPlanningProvider {
     } catch (error: any) {
       clearTimeout(timeoutId);
       const elapsedTime = Date.now() - startTime;
-      const errorMsg = error?.message || error?.name || "Error desconocido en el proveedor Gemini.";
-      const isTimeout =
-        error?.name === "AbortError" ||
-        errorMsg.includes("abort") ||
-        errorMsg.includes("Timeout");
+      const classified = classifyGeminiError(error, this.timeoutMs);
 
-      // Sanitizar mensaje de error para no exponer credenciales ni stack traces
-      let sanitizedError = "Error al comunicarse con Gemini.";
-      if (isTimeout) {
-        sanitizedError = `Tiempo de espera agotado (${this.timeoutMs / 1000}s) comunicándose con Gemini.`;
-      } else if (
-        errorMsg.includes("API key not valid") ||
-        errorMsg.includes("API_KEY_INVALID") ||
-        errorMsg.includes("401") ||
-        errorMsg.includes("403")
-      ) {
-        sanitizedError = "La clave GEMINI_API_KEY configurada localmente no es válida o carece de permisos.";
-      } else if (
-        errorMsg.includes("429") ||
-        errorMsg.includes("RESOURCE_EXHAUSTED") ||
-        errorMsg.includes("Quota")
-      ) {
-        sanitizedError = "Límite de cuota o tasa (Rate Limit) alcanzado en la API de Gemini.";
-      } else if (errorMsg.includes("503") || errorMsg.includes("UNAVAILABLE")) {
-        sanitizedError = "El servicio de Gemini se encuentra temporalmente no disponible (503).";
-      } else {
-        sanitizedError = `Fallo en el servicio Gemini: ${errorMsg.slice(0, 150)}`;
-      }
+      // Registro diagnóstico seguro en servidor: sin claves, sin tokens, sin PII ni contenido de planes
+      console.error("[AI][GeminiProvider] Fallo en comunicación con Gemini", {
+        errorCode: classified.code,
+        httpStatus: classified.httpStatus ?? null,
+        isTimeout: classified.isTimeout,
+        model: this.name,
+        elapsedMs: elapsedTime,
+        environmentType: getAIDiagnostics().environmentType,
+      });
 
       return {
         success: false,
-        error: sanitizedError,
-        isTimeout,
+        error: classified.userMessage,
+        errorCode: classified.code,
+        isTimeout: classified.isTimeout,
         metrics: {
           tiempoGeneracionMs: elapsedTime,
         },

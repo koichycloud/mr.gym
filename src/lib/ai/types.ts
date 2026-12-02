@@ -6,11 +6,25 @@ export interface AIProviderMetrics {
   tiempoGeneracionMs?: number;
 }
 
+export type AIProviderErrorCode =
+  | "BLOCKED_PRODUCTION"
+  | "MISSING_KEY"
+  | "INVALID_REQUEST"
+  | "AUTH_ERROR"
+  | "MODEL_NOT_FOUND"
+  | "RATE_LIMIT"
+  | "SERVICE_UNAVAILABLE"
+  | "TIMEOUT"
+  | "CONNECTION_ERROR"
+  | "EMPTY_RESPONSE"
+  | "PROVIDER_ERROR";
+
 export interface AIProviderResponse {
   success: boolean;
   rawText?: string;
   metrics?: AIProviderMetrics;
   error?: string;
+  errorCode?: AIProviderErrorCode;
   isTimeout?: boolean;
 }
 
