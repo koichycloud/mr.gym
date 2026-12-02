@@ -1,5 +1,6 @@
 "use server";
 
+import { randomUUID } from "crypto";
 import prisma from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
 import { requirePermission } from "@/lib/auth-utils";
@@ -80,19 +81,33 @@ function releaseGenerationLock(socioId: string) {
 export async function solicitarGeneracionPlanIA(
   socioId: string,
   options?: { provider?: AIPlanningProvider; bypassLock?: boolean }
-) {
+): Promise<{
+  success: boolean;
+  correlationId?: string;
+  generacionId?: string;
+  perfilId?: string;
+  socioId?: string;
+  output?: any;
+  requiresHumanReview?: boolean;
+  banderasAdvertencia?: string[];
+  metrics?: any;
+  error?: string;
+}> {
+  const correlationId = randomUUID().slice(0, 12);
+  const actionStart = Date.now();
+
   // 1. Autorización a nivel backend
   try {
     const session = await requirePermission("PLANES_PERSONALIZADOS_GESTIONAR");
 
     if (!socioId || typeof socioId !== "string") {
-      return { success: false, error: "El ID del socio es inválido." };
+      return { success: false, correlationId, error: "El ID del socio es inválido." };
     }
 
     // 2. Control anti-doble clic y rate limiting en servidor
     const lock = acquireGenerationLock(socioId, 1500, options?.bypassLock);
     if (!lock.acquired) {
-      return { success: false, error: lock.reason };
+      return { success: false, correlationId, error: lock.reason };
     }
 
     try {
@@ -102,7 +117,7 @@ export async function solicitarGeneracionPlanIA(
         select: { id: true, codigo: true, nombres: true, apellidos: true },
       });
       if (!socio) {
-        return { success: false, error: "El socio no existe." };
+        return { success: false, correlationId, error: "El socio no existe." };
       }
 
       // 4. Validación exhaustiva de requisitos mínimos antes de invocar a Gemini
@@ -121,6 +136,7 @@ export async function solicitarGeneracionPlanIA(
 
         return {
           success: false,
+          correlationId,
           error: errorMsg,
         };
       }
@@ -132,6 +148,7 @@ export async function solicitarGeneracionPlanIA(
       if (!perfilActivo) {
         return {
           success: false,
+          correlationId,
           error: `El socio ${socio.codigo} no cuenta con un Perfil de Planificación activo vigente.`,
         };
       }
@@ -140,15 +157,24 @@ export async function solicitarGeneracionPlanIA(
       const engineResult = await executePlanningGeneration(socioId, {
         userId: session?.user?.id,
         provider: options?.provider,
+        correlationId,
       });
 
       if (!engineResult.success) {
-        await logAction(
-          "GENERAR_PLAN_IA_ERROR",
-          `Intento fallido de generación IA para socio ${socio.codigo} (${socio.id}). Motivo: ${engineResult.error}`
-        );
+        try {
+          await logAction(
+            "GENERAR_PLAN_IA_ERROR",
+            `Intento fallido de generación IA [${correlationId}] para socio ${socio.codigo} (${socio.id}). Motivo: ${engineResult.error}`
+          );
+        } catch {
+          console.error("[AI][ServerAction] No se pudo escribir AuditLog de error", {
+            correlationId,
+            elapsedMs: Date.now() - actionStart,
+          });
+        }
         return {
           success: false,
+          correlationId,
           generacionId: engineResult.generacionId,
           error: engineResult.error,
           requiresHumanReview: true,
@@ -157,15 +183,23 @@ export async function solicitarGeneracionPlanIA(
       }
 
       // 6. Registrar auditoría de generación de propuesta
-      await logAction(
-        "GENERAR_PLAN_IA",
-        `Propuesta de plan IA generada para socio ${socio.codigo} (Generación ID: ${engineResult.generacionId}, Perfil v${perfilActivo.version}). Revisión requerida: ${engineResult.requiresHumanReview}`
-      );
+      try {
+        await logAction(
+          "GENERAR_PLAN_IA",
+          `Propuesta de plan IA [${correlationId}] generada para socio ${socio.codigo} (Generación ID: ${engineResult.generacionId}, Perfil v${perfilActivo.version}). Revisión requerida: ${engineResult.requiresHumanReview}`
+        );
+      } catch {
+        console.error("[AI][ServerAction] No se pudo escribir AuditLog de éxito", {
+          correlationId,
+          elapsedMs: Date.now() - actionStart,
+        });
+      }
 
       safeRevalidate(`/socios/${socioId}`);
 
       return {
         success: true,
+        correlationId,
         generacionId: engineResult.generacionId,
         perfilId: engineResult.perfilId,
         socioId: engineResult.socioId,
@@ -178,10 +212,28 @@ export async function solicitarGeneracionPlanIA(
       releaseGenerationLock(socioId);
     }
   } catch (error: any) {
-    console.error("Error en solicitarGeneracionPlanIA:", error);
+    const rawMsg = String(error?.message || "");
+    console.error("[AI][ServerAction] Error en solicitarGeneracionPlanIA", {
+      correlationId,
+      errorName: error?.name || "Error",
+      elapsedMs: Date.now() - actionStart,
+    });
+    const isAuthError =
+      rawMsg.includes("Unauthorized") || rawMsg.includes("Forbidden");
+    const isDatabaseError =
+      error?.name?.includes("Prisma") ||
+      rawMsg.toLowerCase().includes("prisma") ||
+      rawMsg.toLowerCase().includes("database");
+    const safeError = isAuthError
+      ? rawMsg
+      : isDatabaseError
+      ? "Error de base de datos al procesar la solicitud de generación IA. Intente nuevamente."
+      : rawMsg || "Error inesperado al solicitar la generación del plan IA.";
+
     return {
       success: false,
-      error: error.message || "Error inesperado al solicitar la generación del plan IA.",
+      correlationId,
+      error: safeError,
     };
   }
 }

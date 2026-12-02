@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useTransition } from "react";
+import { useState, useEffect, useTransition, useRef } from "react";
 import { format, differenceInYears } from "date-fns";
 import { toast } from "sonner";
 import {
@@ -21,7 +21,9 @@ import {
   Sparkles,
   History,
   ClipboardList,
+  AlertTriangle,
 } from "lucide-react";
+import { runGuardedAIGeneration } from "@/lib/ai/generation-client-guard";
 import {
   getActivePlanningProfile,
   getPlanningProfileHistory,
@@ -133,6 +135,12 @@ export default function PlanificacionTab({
   // Estados de IA & Propuestas
   const [generaciones, setGeneraciones] = useState<any[]>([]);
   const [generatingIA, setGeneratingIA] = useState(false);
+  const [generationElapsedSec, setGenerationElapsedSec] = useState(0);
+  const [generationError, setGenerationError] = useState<{
+    message: string;
+    correlationId?: string;
+  } | null>(null);
+  const isGeneratingIARef = useRef(false);
   const [selectedGeneracion, setSelectedGeneracion] = useState<any | null>(null);
   const [generacionToApprove, setGeneracionToApprove] = useState<any | null>(null);
   const [generacionToReject, setGeneracionToReject] = useState<any | null>(null);
@@ -455,29 +463,74 @@ export default function PlanificacionTab({
     });
   };
 
+  // Contador visible mientras la generación IA está activa
+  useEffect(() => {
+    if (!generatingIA) {
+      setGenerationElapsedSec(0);
+      return;
+    }
+    const startTs = Date.now();
+    const interval = setInterval(() => {
+      setGenerationElapsedSec(Math.floor((Date.now() - startTs) / 1000));
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [generatingIA]);
+
   // Handlers de Generación y Aprobación IA
   const handleGenerateIA = async () => {
     if (!activeProfile) {
       toast.error("Debe completar la Evaluación del Socio antes de generar propuestas con IA.");
       return;
     }
-    setGeneratingIA(true);
-    try {
-      const res = await solicitarGeneracionPlanIA(socio.id);
-      if (res.success && res.generacionId) {
-        toast.success("¡Propuesta IA generada exitosamente!");
+
+    const guarded = await runGuardedAIGeneration({
+      inFlightRef: isGeneratingIARef,
+      onStart: () => {
+        setGenerationError(null);
+        setGeneratingIA(true);
+      },
+      onFinish: () => {
+        setGeneratingIA(false);
+      },
+      execute: () => solicitarGeneracionPlanIA(socio.id),
+    });
+
+    if (guarded.skipped) {
+      return;
+    }
+
+    if (guarded.error || !guarded.data) {
+      const msg =
+        guarded.error || "Error inesperado al solicitar la generación IA.";
+      setGenerationError({ message: msg });
+      toast.error(msg);
+      return;
+    }
+
+    const res = guarded.data;
+    if (res.success && res.generacionId) {
+      setGenerationError(null);
+      toast.success("¡Propuesta IA generada exitosamente!");
+      try {
         const detailRes = await obtenerGeneracionPorId(res.generacionId);
         if (detailRes.success && detailRes.data) {
           setSelectedGeneracion(detailRes.data);
         }
-        await loadData();
-      } else {
-        toast.error(res.error || "Ocurrió un error al generar la propuesta IA.");
+      } catch {
+        // El listado de propuestas igualmente permitirá abrir el detalle
       }
-    } catch (err: any) {
-      toast.error(err.message || "Error al solicitar generación IA.");
-    } finally {
-      setGeneratingIA(false);
+      await loadData();
+    } else {
+      const errMsg =
+        res.error || "Ocurrió un error al generar la propuesta IA.";
+      setGenerationError({
+        message: errMsg,
+        correlationId: (res as any).correlationId,
+      });
+      toast.error(errMsg);
+      if (res.generacionId) {
+        await loadData();
+      }
     }
   };
 
@@ -603,7 +656,9 @@ export default function PlanificacionTab({
                       ) : (
                         <Sparkles className="w-4 h-4" />
                       )}
-                      Generar Propuesta IA
+                      {generatingIA
+                        ? `Generando (${generationElapsedSec}s)...`
+                        : "Generar Propuesta IA"}
                     </button>
                     {generaciones.length > 0 && (
                       <button
@@ -628,6 +683,56 @@ export default function PlanificacionTab({
               </div>
             )}
           </div>
+
+          {generatingIA && (
+            <div className="mt-4 alert bg-primary/10 border border-primary/30 text-sm flex items-center gap-3">
+              <Loader2 className="w-5 h-5 animate-spin text-primary shrink-0" />
+              <div className="flex-1">
+                <p className="font-bold text-base-content">
+                  Generando propuesta personalizada con Gemini ({generationElapsedSec}s)...
+                </p>
+                <p className="text-xs text-base-content/70">
+                  El proceso completo (6 niveles de entrenamiento + 20 recetas + validación de seguridad) suele tomar entre 30 y 60 segundos. No recargue la página.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {!generatingIA && generationError && (
+            <div className="mt-4 alert alert-error/10 bg-error/10 border border-error/40 text-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="w-5 h-5 text-error shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-bold text-error">
+                    No se pudo completar la generación con IA
+                  </p>
+                  <p className="text-xs text-base-content/85 whitespace-pre-line mt-0.5">
+                    {generationError.message}
+                  </p>
+                  {generationError.correlationId && (
+                    <p className="text-[11px] font-mono text-base-content/50 mt-1">
+                      Ref: {generationError.correlationId}
+                    </p>
+                  )}
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  onClick={handleGenerateIA}
+                  className="btn btn-error btn-xs text-white font-bold"
+                >
+                  Reintentar
+                </button>
+                <button
+                  onClick={() => setGenerationError(null)}
+                  className="btn btn-ghost btn-xs"
+                  aria-label="Cerrar aviso de error"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 

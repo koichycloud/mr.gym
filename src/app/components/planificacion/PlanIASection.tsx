@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useEffect, useTransition } from "react";
+import { useState, useEffect, useTransition, useRef } from "react";
+import { runGuardedAIGeneration } from "@/lib/ai/generation-client-guard";
 import {
   Sparkles,
   Dumbbell,
@@ -62,6 +63,12 @@ export default function PlanIASection({
   const [timelineEvents, setTimelineEvents] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
+  const [generationElapsedSec, setGenerationElapsedSec] = useState(0);
+  const [generationError, setGenerationError] = useState<{
+    message: string;
+    correlationId?: string;
+  } | null>(null);
+  const isGeneratingRef = useRef(false);
 
   // Estados de modales
   const [selectedGeneracion, setSelectedGeneracion] = useState<any | null>(null);
@@ -102,6 +109,18 @@ export default function PlanIASection({
     loadData();
   }, [socio.id]);
 
+  useEffect(() => {
+    if (!generating) {
+      setGenerationElapsedSec(0);
+      return;
+    }
+    const startTs = Date.now();
+    const interval = setInterval(() => {
+      setGenerationElapsedSec(Math.floor((Date.now() - startTs) / 1000));
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [generating]);
+
   // Generar propuesta IA
   const handleGenerate = async () => {
     if (!perfilActivo) {
@@ -109,25 +128,53 @@ export default function PlanIASection({
       return;
     }
 
-    setGenerating(true);
-    try {
-      const res = await solicitarGeneracionPlanIA(socio.id);
-      if (res.success && res.generacionId) {
-        toast.success("¡Propuesta IA generada exitosamente!");
-        await loadData();
+    const guarded = await runGuardedAIGeneration({
+      inFlightRef: isGeneratingRef,
+      onStart: () => {
+        setGenerationError(null);
+        setGenerating(true);
+      },
+      onFinish: () => {
+        setGenerating(false);
+      },
+      execute: () => solicitarGeneracionPlanIA(socio.id),
+    });
 
-        // Cargar y abrir inmediatamente la propuesta generada
+    if (guarded.skipped) {
+      return;
+    }
+
+    if (guarded.error || !guarded.data) {
+      const msg = guarded.error || "Error al solicitar la generación IA.";
+      setGenerationError({ message: msg });
+      toast.error(msg);
+      return;
+    }
+
+    const res = guarded.data;
+    if (res.success && res.generacionId) {
+      setGenerationError(null);
+      toast.success("¡Propuesta IA generada exitosamente!");
+      await loadData();
+
+      try {
         const detailRes = await obtenerGeneracionPorId(res.generacionId);
         if (detailRes.success && detailRes.data) {
           setSelectedGeneracion(detailRes.data);
         }
-      } else {
-        toast.error(res.error || "Ocurrió un error al generar la propuesta IA.");
+      } catch {
+        // El usuario igualmente puede abrir el detalle desde el historial
       }
-    } catch (err: any) {
-      toast.error(err.message || "Error al solicitar la generación IA.");
-    } finally {
-      setGenerating(false);
+    } else {
+      const errMsg = res.error || "Ocurrió un error al generar la propuesta IA.";
+      setGenerationError({
+        message: errMsg,
+        correlationId: (res as any).correlationId,
+      });
+      toast.error(errMsg);
+      if (res.generacionId) {
+        await loadData();
+      }
     }
   };
 
@@ -317,7 +364,7 @@ export default function PlanIASection({
             {generating ? (
               <>
                 <Loader2 className="w-5 h-5 animate-spin" />
-                Generando propuesta...
+                Generando ({generationElapsedSec}s)...
               </>
             ) : (
               <>
@@ -328,6 +375,41 @@ export default function PlanIASection({
           </button>
         )}
       </div>
+
+      {!generating && generationError && (
+        <div className="alert bg-error/10 border border-error/40 text-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="w-5 h-5 text-error shrink-0 mt-0.5" />
+            <div>
+              <p className="font-bold text-error">
+                No se pudo completar la generación con IA
+              </p>
+              <p className="text-xs text-base-content/85 whitespace-pre-line mt-0.5">
+                {generationError.message}
+              </p>
+              {generationError.correlationId && (
+                <p className="text-[11px] font-mono text-base-content/50 mt-1">
+                  Ref: {generationError.correlationId}
+                </p>
+              )}
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              onClick={handleGenerate}
+              className="btn btn-error btn-xs text-white font-bold"
+            >
+              Reintentar
+            </button>
+            <button
+              onClick={() => setGenerationError(null)}
+              className="btn btn-ghost btn-xs"
+            >
+              Cerrar
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* 2. PLANES ACTIVOS MATERIALIZADOS & OPERACIÓN REAL */}
       <PlanesActivosSection
