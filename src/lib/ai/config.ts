@@ -14,17 +14,38 @@ export const aiConfigSchema = z.object({
 export type AIConfig = z.infer<typeof aiConfigSchema> & {
   isGeminiKeyConfigured: boolean;
   isLocalDev: boolean;
+  isVercelProduction: boolean;
+  isPreview: boolean;
+  isGeminiProductionEnabled: boolean;
 };
 
 /**
+ * Detecta entornos Preview de Vercel, donde Gemini real permanece siempre bloqueado.
+ */
+export function isPreviewEnvironment(): boolean {
+  return (process.env.VERCEL_ENV || "").trim().toLowerCase() === "preview";
+}
+
+/**
+ * Verifica estrictamente si la ejecución corresponde al entorno Production de Vercel.
+ */
+export function isVercelProductionEnvironment(): boolean {
+  return (
+    process.env.NODE_ENV === "production" &&
+    process.env.VERCEL_ENV === "production"
+  );
+}
+
+/**
  * Verifica si el entorno actual es desarrollo local aislado.
- * Impide cualquier llamada real a APIs externas en producción.
+ * Excluye explícitamente entornos de producción y Preview de Vercel.
  */
 export function isLocalDevEnvironment(): boolean {
-  const isProduction =
+  const isProductionOrPreview =
     process.env.NODE_ENV === "production" ||
-    process.env.VERCEL_ENV === "production";
-  if (isProduction) return false;
+    process.env.VERCEL_ENV === "production" ||
+    isPreviewEnvironment();
+  if (isProductionOrPreview) return false;
 
   const dbUrl = process.env.DATABASE_URL || "";
   const isLocalDb =
@@ -36,11 +57,61 @@ export function isLocalDevEnvironment(): boolean {
 }
 
 /**
+ * Determina si la bandera explícita server-side de habilitación de Gemini en Production está activa.
+ * Nunca acepta variables públicas (NEXT_PUBLIC_*) ni entrada del cliente.
+ */
+export function isGeminiProductionFlagEnabled(): boolean {
+  return (process.env.AI_GEMINI_PRODUCTION_ENABLED || "").trim() === "true";
+}
+
+/**
+ * Determina si el entorno actual autoriza el uso de Gemini real
+ * (independiente de la presencia de GEMINI_API_KEY, para distinguir BLOCKED_PRODUCTION vs MISSING_KEY).
+ * - Preview: siempre bloqueado, incluso con bandera habilitada.
+ * - Desarrollo local: autorizado (comportamiento existente).
+ * - Production de Vercel: autorizado únicamente si NODE_ENV === "production",
+ *   VERCEL_ENV === "production", AI_GEMINI_PRODUCTION_ENABLED === "true" y AI_PROVIDER === "gemini".
+ * - Otros entornos no locales: bloqueados.
+ */
+export function isGeminiEnvironmentAllowed(): boolean {
+  if (isPreviewEnvironment()) return false;
+  if (isLocalDevEnvironment()) return true;
+
+  const rawProvider = (process.env.AI_PROVIDER || "").toLowerCase().trim();
+  return (
+    isVercelProductionEnvironment() &&
+    isGeminiProductionFlagEnabled() &&
+    rawProvider === "gemini"
+  );
+}
+
+/**
+ * Verifica el cumplimiento simultáneo de las 5 condiciones obligatorias para Gemini real en Production:
+ * 1. NODE_ENV === "production"
+ * 2. VERCEL_ENV === "production"
+ * 3. AI_GEMINI_PRODUCTION_ENABLED === "true"
+ * 4. AI_PROVIDER === "gemini"
+ * 5. GEMINI_API_KEY configurada en servidor (no vacía)
+ */
+export function isGeminiProductionEnabled(): boolean {
+  const apiKey = process.env.GEMINI_API_KEY;
+  const isGeminiKeyConfigured = Boolean(apiKey && apiKey.trim().length > 0);
+  const rawProvider = (process.env.AI_PROVIDER || "").toLowerCase().trim();
+
+  return (
+    isVercelProductionEnvironment() &&
+    isGeminiProductionFlagEnabled() &&
+    rawProvider === "gemini" &&
+    isGeminiKeyConfigured
+  );
+}
+
+/**
  * Obtiene la configuración consolidada y validada del motor de IA.
  */
 export function getAIConfig(): AIConfig {
   const rawProvider = (process.env.AI_PROVIDER || "mock").toLowerCase().trim();
-  const provider = rawProvider === "gemini" ? "gemini" : "mock";
+  const provider: "mock" | "gemini" = rawProvider === "gemini" ? "gemini" : "mock";
 
   const rawConfig = {
     provider,
@@ -54,8 +125,9 @@ export function getAIConfig(): AIConfig {
   const validated = parsed.success
     ? parsed.data
     : {
-        provider: "mock" as const,
-        model: "gemini-3.6-flash",
+        // Preservar el proveedor explícitamente configurado para impedir fallback silencioso a mock
+        provider,
+        model: rawConfig.model || "gemini-3.6-flash",
         timeoutMs: 90000,
         cooldownMsPerSocio: 3000,
         maxRequestsPerMinutePerSocio: 10,
@@ -64,30 +136,63 @@ export function getAIConfig(): AIConfig {
   const apiKey = process.env.GEMINI_API_KEY;
   const isGeminiKeyConfigured = Boolean(apiKey && apiKey.trim().length > 0);
   const isLocalDev = isLocalDevEnvironment();
+  const isVercelProduction = isVercelProductionEnvironment();
+  const isPreview = isPreviewEnvironment();
 
   return {
     ...validated,
     isGeminiKeyConfigured,
     isLocalDev,
+    isVercelProduction,
+    isPreview,
+    isGeminiProductionEnabled: isGeminiProductionEnabled(),
   };
+}
+
+export interface AIEnvironmentValidationResult {
+  valid: boolean;
+  status?: AIDiagnosticReport["status"];
+  error?: string;
 }
 
 /**
  * Valida la consistencia de la configuración operativa antes de ejecutar llamadas.
  */
-export function validateAIEnvironment(): { valid: boolean; error?: string } {
+export function validateAIEnvironment(): AIEnvironmentValidationResult {
   const config = getAIConfig();
 
   if (config.provider === "gemini") {
+    if (config.isPreview) {
+      return {
+        valid: false,
+        status: "BLOCKED_PRODUCTION",
+        error:
+          "Bloqueo de seguridad: El proveedor Gemini real está deshabilitado en entornos Preview de Vercel.",
+      };
+    }
+
+    if (!isGeminiEnvironmentAllowed()) {
+      return {
+        valid: false,
+        status: "BLOCKED_PRODUCTION",
+        error:
+          "Bloqueo de seguridad: Gemini real en producción requiere habilitación explícita (NODE_ENV=production, VERCEL_ENV=production, AI_PROVIDER=gemini y AI_GEMINI_PRODUCTION_ENABLED=true).",
+      };
+    }
+
     if (!config.isGeminiKeyConfigured) {
       return {
         valid: false,
-        error: "Falta configuración de GEMINI_API_KEY. Configure la clave privada en las variables de entorno para habilitar llamadas reales.",
+        status: "MISSING_KEY",
+        error:
+          "Falta configuración de GEMINI_API_KEY. Configure la clave privada en las variables de entorno del servidor para habilitar llamadas reales.",
       };
     }
+
+    return { valid: true, status: "READY_FOR_REAL" };
   }
 
-  return { valid: true };
+  return { valid: true, status: "READY_FOR_MOCK" };
 }
 
 export interface AIDiagnosticReport {
@@ -95,8 +200,9 @@ export interface AIDiagnosticReport {
   model: string;
   timeoutMs: number;
   isKeyConfigured: boolean;
+  isProductionFlagEnabled: boolean;
   environmentAllowed: boolean;
-  environmentType: "local_dev" | "production" | "other";
+  environmentType: "local_dev" | "production" | "preview" | "other";
   status: "READY_FOR_MOCK" | "READY_FOR_REAL" | "BLOCKED_PRODUCTION" | "MISSING_KEY";
   readinessMessage: string;
 }
@@ -106,22 +212,41 @@ export interface AIDiagnosticReport {
  */
 export function getAIDiagnostics(): AIDiagnosticReport {
   const config = getAIConfig();
-  const envType = isLocalDevEnvironment()
+  const productionFlagEnabled = isGeminiProductionFlagEnabled();
+  const geminiEnvironmentAllowed = isGeminiEnvironmentAllowed();
+
+  const envType: AIDiagnosticReport["environmentType"] = config.isPreview
+    ? "preview"
+    : config.isLocalDev
     ? "local_dev"
-    : process.env.NODE_ENV === "production"
+    : process.env.NODE_ENV === "production" || process.env.VERCEL_ENV === "production"
     ? "production"
     : "other";
 
   let status: AIDiagnosticReport["status"] = "READY_FOR_MOCK";
   let readinessMessage = "Motor de IA listo y operando en modo MOCK seguro.";
+  let environmentAllowed = true;
 
   if (config.provider === "gemini") {
-    if (!config.isGeminiKeyConfigured) {
+    environmentAllowed = geminiEnvironmentAllowed;
+
+    if (config.isPreview) {
+      status = "BLOCKED_PRODUCTION";
+      readinessMessage =
+        "Bloqueo de seguridad: Gemini real permanece deshabilitado en entornos Preview de Vercel.";
+    } else if (!geminiEnvironmentAllowed) {
+      status = "BLOCKED_PRODUCTION";
+      readinessMessage =
+        "Bloqueo de seguridad: Gemini real no habilitado en este entorno. En Vercel Production requiere AI_GEMINI_PRODUCTION_ENABLED=true.";
+    } else if (!config.isGeminiKeyConfigured) {
       status = "MISSING_KEY";
-      readinessMessage = "Proveedor Gemini configurado pero GEMINI_API_KEY no detectada. Configure su credencial para activar llamadas reales.";
+      readinessMessage =
+        "Proveedor Gemini configurado pero GEMINI_API_KEY no detectada en el servidor. Configure la credencial para activar llamadas reales.";
     } else {
       status = "READY_FOR_REAL";
-      readinessMessage = "Motor de IA configurado y listo para ejecución real con Gemini.";
+      readinessMessage = config.isVercelProduction
+        ? "Motor de IA configurado y habilitado explícitamente para ejecución real con Gemini en Vercel Production."
+        : "Motor de IA configurado y listo para ejecución real con Gemini en desarrollo local.";
     }
   }
 
@@ -130,7 +255,8 @@ export function getAIDiagnostics(): AIDiagnosticReport {
     model: config.model,
     timeoutMs: config.timeoutMs,
     isKeyConfigured: config.isGeminiKeyConfigured,
-    environmentAllowed: true,
+    isProductionFlagEnabled: productionFlagEnabled,
+    environmentAllowed,
     environmentType: envType,
     status,
     readinessMessage,
