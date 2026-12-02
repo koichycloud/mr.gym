@@ -40,10 +40,12 @@ export interface PlanningEngineOptions {
   userId?: string;
   provider?: AIPlanningProvider;
   customSnapshotNote?: string;
+  correlationId?: string;
 }
 
 export interface PlanningEngineResult {
   success: boolean;
+  correlationId?: string;
   generacionId?: string;
   perfilId?: string;
   socioId?: string;

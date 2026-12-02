@@ -535,16 +535,25 @@ export class GeminiAIPlanningProvider implements AIPlanningProvider {
 
     const startTime = Date.now();
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => {
-      controller.abort();
-    }, this.timeoutMs);
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timeoutId = setTimeout(() => {
+        controller.abort();
+        const timeoutErr = new Error(
+          `Timeout de ${this.timeoutMs}ms excedido esperando respuesta de Gemini.`
+        );
+        timeoutErr.name = "AbortError";
+        reject(timeoutErr);
+      }, this.timeoutMs);
+    });
 
     try {
       const ai: GeminiClientLike =
         this.clientOverride ?? new GoogleGenAI({ apiKey: this.apiKey });
 
-      // Llamada oficial client.models.generateContent con Structured Output y cancelación real
-      const response = await ai.models.generateContent({
+      // Llamada oficial client.models.generateContent con Structured Output, AbortSignal y respaldo Promise.race
+      const sdkPromise = ai.models.generateContent({
         model: this.name,
         contents: prompt.userPrompt,
         config: {
@@ -557,8 +566,10 @@ export class GeminiAIPlanningProvider implements AIPlanningProvider {
           abortSignal: controller.signal,
         },
       });
+      // Evitar unhandledRejection si sdkPromise rechaza después de que venza timeoutPromise
+      sdkPromise.catch(() => {});
 
-      clearTimeout(timeoutId);
+      const response = await Promise.race([sdkPromise, timeoutPromise]);
       const elapsedTime = Date.now() - startTime;
 
       const rawText = response.text;
@@ -590,7 +601,6 @@ export class GeminiAIPlanningProvider implements AIPlanningProvider {
         metrics,
       };
     } catch (error: any) {
-      clearTimeout(timeoutId);
       const elapsedTime = Date.now() - startTime;
       const classified = classifyGeminiError(error, this.timeoutMs);
 
@@ -613,6 +623,10 @@ export class GeminiAIPlanningProvider implements AIPlanningProvider {
           tiempoGeneracionMs: elapsedTime,
         },
       };
+    } finally {
+      if (timeoutId !== null) {
+        clearTimeout(timeoutId);
+      }
     }
   }
 }

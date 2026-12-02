@@ -5,6 +5,9 @@ import { getServerSession } from "next-auth/next"
 import { authOptions } from "@/lib/auth"
 import { Suspense } from "react"
 
+// Permite completar la llamada real a Gemini (timeout 90s) + validación y persistencia sin corte prematuro de Vercel
+export const maxDuration = 120;
+
 export default async function SocioDetailPage({ params }: { params: { id: string } }) {
     const { id } = await params
     const socio = await getSocioById(id)
