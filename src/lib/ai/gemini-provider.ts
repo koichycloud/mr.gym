@@ -265,11 +265,95 @@ export interface GeminiClientLike {
   };
 }
 
+export type SafeGeminiSdkStatus =
+  | "UNAVAILABLE"
+  | "RESOURCE_EXHAUSTED"
+  | "INVALID_ARGUMENT"
+  | "FAILED_PRECONDITION"
+  | "UNAUTHENTICATED"
+  | "PERMISSION_DENIED"
+  | "NOT_FOUND"
+  | "DEADLINE_EXCEEDED"
+  | "INTERNAL"
+  | "ABORTED"
+  | "UNKNOWN";
+
+const SAFE_SDK_STATUS_LIST: readonly SafeGeminiSdkStatus[] = [
+  "UNAVAILABLE",
+  "RESOURCE_EXHAUSTED",
+  "INVALID_ARGUMENT",
+  "FAILED_PRECONDITION",
+  "UNAUTHENTICATED",
+  "PERMISSION_DENIED",
+  "NOT_FOUND",
+  "DEADLINE_EXCEEDED",
+  "INTERNAL",
+  "ABORTED",
+];
+
+const SAFE_SDK_STATUS_SET = new Set<SafeGeminiSdkStatus>(SAFE_SDK_STATUS_LIST);
+
 export interface ClassifiedGeminiError {
   code: AIProviderErrorCode;
   httpStatus?: number;
+  sdkStatus: SafeGeminiSdkStatus;
   isTimeout: boolean;
   userMessage: string;
+}
+
+export interface Gemini503RetryPolicy {
+  maxAttempts: number;
+  backoffBaseMs: readonly [number, number];
+  backoffJitterMaxMs: readonly [number, number];
+  minRemainingBudgetMs: number;
+  now?: () => number;
+  random?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+/**
+ * Política de reintentos controlada exclusivamente para HTTP 503 (SERVICE_UNAVAILABLE):
+ * - Máximo 3 intentos totales (1 inicial + 2 reintentos).
+ * - Backoff 2s (+0–500ms jitter) antes del 2.º intento y 5s (+0–1000ms jitter) antes del 3.er intento.
+ * - Presupuesto global compartido (90s por defecto), exigiendo >= 45s disponibles antes de reintentar.
+ */
+export const DEFAULT_GEMINI_503_RETRY_POLICY: Readonly<
+  Omit<Gemini503RetryPolicy, "now" | "random" | "sleep">
+> = {
+  maxAttempts: 3,
+  backoffBaseMs: [2000, 5000],
+  backoffJitterMaxMs: [500, 1000],
+  minRemainingBudgetMs: 45000,
+};
+
+function defaultBoundedSleep(ms: number): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      clearTimeout(timer);
+      resolve();
+    }, ms);
+  });
+}
+
+function extractSafeSdkStatus(error: any, errorMsg: string): SafeGeminiSdkStatus {
+  const directCandidates = [
+    error?.error?.status,
+    error?.statusText,
+    typeof error?.status === "string" ? error.status : undefined,
+  ];
+  for (const candidate of directCandidates) {
+    const normalized = String(candidate || "").trim().toUpperCase() as SafeGeminiSdkStatus;
+    if (SAFE_SDK_STATUS_SET.has(normalized)) {
+      return normalized;
+    }
+  }
+  for (const known of SAFE_SDK_STATUS_LIST) {
+    if (new RegExp(`\\b${known}\\b`).test(errorMsg)) {
+      return known;
+    }
+  }
+  return "UNKNOWN";
 }
 
 function extractHttpStatus(error: any, errorMsg: string): number | undefined {
@@ -308,6 +392,7 @@ export function classifyGeminiError(
   const errorMsg = String(error?.message || error?.name || "");
   const causeCode = String(error?.cause?.code || error?.code || "").toUpperCase();
   const httpStatus = extractHttpStatus(error, errorMsg);
+  const sdkStatus = extractSafeSdkStatus(error, errorMsg);
 
   const isTimeout =
     error?.name === "AbortError" ||
@@ -320,6 +405,7 @@ export function classifyGeminiError(
     return {
       code: "TIMEOUT",
       httpStatus,
+      sdkStatus: sdkStatus === "UNKNOWN" ? "DEADLINE_EXCEEDED" : sdkStatus,
       isTimeout: true,
       userMessage: `Tiempo de espera agotado (${Math.round(timeoutMs / 1000)}s) al comunicarse con el servicio de Gemini.`,
     };
@@ -336,6 +422,12 @@ export function classifyGeminiError(
     return {
       code: "AUTH_ERROR",
       httpStatus: httpStatus ?? 401,
+      sdkStatus:
+        sdkStatus !== "UNKNOWN"
+          ? sdkStatus
+          : httpStatus === 403
+          ? "PERMISSION_DENIED"
+          : "UNAUTHENTICATED",
       isTimeout: false,
       userMessage:
         "Error de autenticación o permisos con el servicio de Gemini (401/403). Verifique la credencial configurada en el servidor.",
@@ -350,6 +442,7 @@ export function classifyGeminiError(
     return {
       code: "MODEL_NOT_FOUND",
       httpStatus: 404,
+      sdkStatus: sdkStatus !== "UNKNOWN" ? sdkStatus : "NOT_FOUND",
       isTimeout: false,
       userMessage:
         "El modelo o recurso configurado para Gemini no fue encontrado (404). Verifique la configuración del modelo en el servidor.",
@@ -366,6 +459,7 @@ export function classifyGeminiError(
     return {
       code: "RATE_LIMIT",
       httpStatus: 429,
+      sdkStatus: sdkStatus !== "UNKNOWN" ? sdkStatus : "RESOURCE_EXHAUSTED",
       isTimeout: false,
       userMessage:
         "Límite de solicitudes o cuota alcanzado en la API de Gemini (429). Revise la cuota disponible del proyecto antes de reintentar.",
@@ -380,6 +474,7 @@ export function classifyGeminiError(
     return {
       code: "SERVICE_UNAVAILABLE",
       httpStatus: 503,
+      sdkStatus: sdkStatus !== "UNKNOWN" ? sdkStatus : "UNAVAILABLE",
       isTimeout: false,
       userMessage:
         "El servicio de Gemini se encuentra temporalmente no disponible (503). Intente nuevamente más tarde.",
@@ -396,6 +491,7 @@ export function classifyGeminiError(
     return {
       code: "INVALID_REQUEST",
       httpStatus: 400,
+      sdkStatus: sdkStatus !== "UNKNOWN" ? sdkStatus : "INVALID_ARGUMENT",
       isTimeout: false,
       userMessage:
         "Solicitud inválida al servicio de Gemini (400). Verifique la configuración y los parámetros de generación.",
@@ -421,6 +517,7 @@ export function classifyGeminiError(
     return {
       code: "CONNECTION_ERROR",
       httpStatus,
+      sdkStatus,
       isTimeout: false,
       userMessage:
         "Error de conexión al comunicarse con el servicio de Gemini. Verifique la conectividad del servidor e intente nuevamente.",
@@ -430,6 +527,7 @@ export function classifyGeminiError(
   return {
     code: "PROVIDER_ERROR",
     httpStatus,
+    sdkStatus,
     isTimeout: false,
     userMessage:
       "Error inesperado al comunicarse con el servicio de Gemini. Consulte los registros diagnósticos del servidor.",
@@ -445,12 +543,14 @@ export class GeminiAIPlanningProvider implements AIPlanningProvider {
   private readonly apiKey: string | null;
   private readonly timeoutMs: number;
   private readonly clientOverride?: GeminiClientLike;
+  private readonly retryPolicy: Gemini503RetryPolicy;
 
   constructor(
     apiKey?: string,
     timeoutMs?: number,
     modelName?: string,
-    clientOverride?: GeminiClientLike
+    clientOverride?: GeminiClientLike,
+    retryPolicyOverrides?: Partial<Gemini503RetryPolicy>
   ) {
     const config = getAIConfig();
     // Sanitización defensiva: eliminar CR/LF y espacios que puedan contaminar el nombre del modelo
@@ -459,6 +559,10 @@ export class GeminiAIPlanningProvider implements AIPlanningProvider {
     this.apiKey = resolvedKey && resolvedKey.trim().length > 0 ? resolvedKey.trim() : null;
     this.timeoutMs = typeof timeoutMs === "number" ? timeoutMs : config.timeoutMs;
     this.clientOverride = clientOverride;
+    this.retryPolicy = {
+      ...DEFAULT_GEMINI_503_RETRY_POLICY,
+      ...retryPolicyOverrides,
+    };
   }
 
   async generateStructuredPlan(
@@ -533,100 +637,232 @@ export class GeminiAIPlanningProvider implements AIPlanningProvider {
       };
     }
 
-    const startTime = Date.now();
-    const controller = new AbortController();
-    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+    const nowFn = this.retryPolicy.now ?? Date.now;
+    const randomFn = this.retryPolicy.random ?? Math.random;
+    const sleepFn = this.retryPolicy.sleep ?? defaultBoundedSleep;
+    const maxAttempts = Math.max(1, this.retryPolicy.maxAttempts);
+    const environmentType = getAIDiagnostics().environmentType;
 
-    const timeoutPromise = new Promise<never>((_, reject) => {
-      timeoutId = setTimeout(() => {
-        controller.abort();
-        const timeoutErr = new Error(
-          `Timeout de ${this.timeoutMs}ms excedido esperando respuesta de Gemini.`
-        );
-        timeoutErr.name = "AbortError";
-        reject(timeoutErr);
-      }, this.timeoutMs);
-    });
+    const operationStart = nowFn();
+    const globalDeadline = operationStart + this.timeoutMs;
+    const ai: GeminiClientLike =
+      this.clientOverride ?? new GoogleGenAI({ apiKey: this.apiKey });
 
-    try {
-      const ai: GeminiClientLike =
-        this.clientOverride ?? new GoogleGenAI({ apiKey: this.apiKey });
+    let lastFailure: AIProviderResponse = {
+      success: false,
+      errorCode: "PROVIDER_ERROR",
+      error: "Error inesperado al comunicarse con el servicio de Gemini.",
+      isTimeout: false,
+    };
 
-      // Llamada oficial client.models.generateContent con Structured Output, AbortSignal y respaldo Promise.race
-      const sdkPromise = ai.models.generateContent({
-        model: this.name,
-        contents: prompt.userPrompt,
-        config: {
-          systemInstruction: prompt.systemPrompt,
-          responseMimeType: "application/json",
-          responseSchema: PLANNING_AI_RESPONSE_SCHEMA,
-          thinkingConfig: {
-            thinkingBudget: 0,
-          },
-          abortSignal: controller.signal,
-        },
-      });
-      // Evitar unhandledRejection si sdkPromise rechaza después de que venza timeoutPromise
-      sdkPromise.catch(() => {});
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      const attemptStart = nowFn();
+      const attemptBudgetMs = globalDeadline - attemptStart;
 
-      const response = await Promise.race([sdkPromise, timeoutPromise]);
-      const elapsedTime = Date.now() - startTime;
-
-      const rawText = response.text;
-      if (!rawText) {
-        console.warn("[AI][GeminiProvider] Respuesta vacía del proveedor Gemini", {
-          errorCode: "EMPTY_RESPONSE",
+      if (attemptBudgetMs <= 0) {
+        const totalElapsedMs = Math.max(0, nowFn() - operationStart);
+        console.error("[AI][GeminiProvider] Presupuesto global agotado antes de iniciar intento", {
+          attempt,
+          maxAttempts,
+          errorCode: "TIMEOUT",
+          httpStatus: null,
+          sdkStatus: "DEADLINE_EXCEEDED",
+          attemptElapsedMs: 0,
+          remainingBudgetMs: 0,
+          outcome: "ERROR",
           model: this.name,
-          elapsedMs: elapsedTime,
+          environmentType,
         });
         return {
           success: false,
-          errorCode: "EMPTY_RESPONSE",
-          error: "El proveedor Gemini no devolvió contenido en la respuesta.",
-          metrics: {
-            tiempoGeneracionMs: elapsedTime,
-          },
+          errorCode: "TIMEOUT",
+          isTimeout: true,
+          error: `Tiempo de espera agotado (${Math.round(this.timeoutMs / 1000)}s) al comunicarse con el servicio de Gemini.`,
+          metrics: { tiempoGeneracionMs: totalElapsedMs },
         };
       }
 
-      const metrics: AIProviderMetrics = {
-        promptTokens: response.usageMetadata?.promptTokenCount || undefined,
-        completionTokens: response.usageMetadata?.candidatesTokenCount || undefined,
-        tiempoGeneracionMs: elapsedTime,
-      };
+      // AbortController independiente por intento y temporizador acotado al presupuesto global restante
+      const controller = new AbortController();
+      let timeoutId: ReturnType<typeof setTimeout> | null = null;
 
-      return {
-        success: true,
-        rawText,
-        metrics,
-      };
-    } catch (error: any) {
-      const elapsedTime = Date.now() - startTime;
-      const classified = classifyGeminiError(error, this.timeoutMs);
-
-      // Registro diagnóstico seguro en servidor: sin claves, sin tokens, sin PII ni contenido de planes
-      console.error("[AI][GeminiProvider] Fallo en comunicación con Gemini", {
-        errorCode: classified.code,
-        httpStatus: classified.httpStatus ?? null,
-        isTimeout: classified.isTimeout,
-        model: this.name,
-        elapsedMs: elapsedTime,
-        environmentType: getAIDiagnostics().environmentType,
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        timeoutId = setTimeout(() => {
+          controller.abort();
+          const timeoutErr = new Error(
+            `Timeout global de ${this.timeoutMs}ms excedido esperando respuesta de Gemini.`
+          );
+          timeoutErr.name = "AbortError";
+          reject(timeoutErr);
+        }, attemptBudgetMs);
       });
 
-      return {
-        success: false,
-        error: classified.userMessage,
-        errorCode: classified.code,
-        isTimeout: classified.isTimeout,
-        metrics: {
-          tiempoGeneracionMs: elapsedTime,
-        },
-      };
-    } finally {
-      if (timeoutId !== null) {
-        clearTimeout(timeoutId);
+      try {
+        const sdkPromise = ai.models.generateContent({
+          model: this.name,
+          contents: prompt.userPrompt,
+          config: {
+            systemInstruction: prompt.systemPrompt,
+            responseMimeType: "application/json",
+            responseSchema: PLANNING_AI_RESPONSE_SCHEMA,
+            thinkingConfig: {
+              thinkingBudget: 0,
+            },
+            abortSignal: controller.signal,
+          },
+        });
+        // Evitar unhandledRejection si sdkPromise rechaza después de vencer timeoutPromise
+        sdkPromise.catch(() => {});
+
+        const response = await Promise.race([sdkPromise, timeoutPromise]);
+        const attemptElapsedMs = Math.max(0, nowFn() - attemptStart);
+        const totalElapsedMs = Math.max(0, nowFn() - operationStart);
+        const remainingBudgetMs = Math.max(0, globalDeadline - nowFn());
+
+        const rawText = response.text;
+        if (!rawText) {
+          console.warn("[AI][GeminiProvider] Respuesta vacía del proveedor Gemini", {
+            attempt,
+            maxAttempts,
+            errorCode: "EMPTY_RESPONSE",
+            httpStatus: 200,
+            sdkStatus: "UNKNOWN",
+            attemptElapsedMs,
+            remainingBudgetMs,
+            outcome: "ERROR",
+            model: this.name,
+            environmentType,
+          });
+          return {
+            success: false,
+            errorCode: "EMPTY_RESPONSE",
+            error: "El proveedor Gemini no devolvió contenido en la respuesta.",
+            metrics: {
+              tiempoGeneracionMs: totalElapsedMs,
+            },
+          };
+        }
+
+        const metrics: AIProviderMetrics = {
+          promptTokens: response.usageMetadata?.promptTokenCount || undefined,
+          completionTokens: response.usageMetadata?.candidatesTokenCount || undefined,
+          tiempoGeneracionMs: totalElapsedMs,
+        };
+
+        console.info("[AI][GeminiProvider] Generación completada con Gemini", {
+          attempt,
+          maxAttempts,
+          attemptElapsedMs,
+          totalElapsedMs,
+          remainingBudgetMs,
+          outcome: "SUCCESS",
+          model: this.name,
+          environmentType,
+        });
+
+        return {
+          success: true,
+          rawText,
+          metrics,
+        };
+      } catch (error: any) {
+        const attemptElapsedMs = Math.max(0, nowFn() - attemptStart);
+        const totalElapsedMs = Math.max(0, nowFn() - operationStart);
+        const remainingBudgetMs = Math.max(0, globalDeadline - nowFn());
+        const classified = classifyGeminiError(error, this.timeoutMs);
+
+        lastFailure = {
+          success: false,
+          error: classified.userMessage,
+          errorCode: classified.code,
+          isTimeout: classified.isTimeout,
+          metrics: {
+            tiempoGeneracionMs: totalElapsedMs,
+          },
+        };
+
+        // Reintentar EXCLUSIVAMENTE ante HTTP 503 clasificado como SERVICE_UNAVAILABLE
+        const isRetryable503 =
+          classified.code === "SERVICE_UNAVAILABLE" &&
+          classified.httpStatus === 503 &&
+          !classified.isTimeout &&
+          !controller.signal.aborted;
+
+        const hasMoreAttempts = attempt < maxAttempts;
+
+        if (isRetryable503 && hasMoreAttempts) {
+          const retryIdx = attempt - 1;
+          const baseDelayMs = this.retryPolicy.backoffBaseMs[retryIdx] ?? 5000;
+          const jitterMaxMs = this.retryPolicy.backoffJitterMaxMs[retryIdx] ?? 1000;
+          const clampedRand = Math.max(0, Math.min(1, randomFn()));
+          const jitterMs = Math.round(clampedRand * jitterMaxMs);
+          const backoffMs = baseDelayMs + jitterMs;
+
+          // Exigir al menos minRemainingBudgetMs (45s) disponibles tanto antes como después del backoff
+          const remainingAfterBackoffMs = remainingBudgetMs - backoffMs;
+          const hasSufficientBudget =
+            remainingBudgetMs >= this.retryPolicy.minRemainingBudgetMs &&
+            remainingAfterBackoffMs >= this.retryPolicy.minRemainingBudgetMs &&
+            backoffMs < remainingBudgetMs;
+
+          if (hasSufficientBudget) {
+            console.warn("[AI][GeminiProvider] Error 503 transitorio; programando reintento controlado", {
+              attempt,
+              maxAttempts,
+              errorCode: classified.code,
+              httpStatus: classified.httpStatus ?? null,
+              sdkStatus: classified.sdkStatus,
+              attemptElapsedMs,
+              remainingBudgetMs,
+              backoffMs,
+              willRetry: true,
+              model: this.name,
+              environmentType,
+            });
+            await sleepFn(backoffMs);
+            continue;
+          }
+
+          console.error("[AI][GeminiProvider] Error 503 sin presupuesto suficiente para reintentar", {
+            attempt,
+            maxAttempts,
+            errorCode: classified.code,
+            httpStatus: classified.httpStatus ?? null,
+            sdkStatus: classified.sdkStatus,
+            attemptElapsedMs,
+            remainingBudgetMs,
+            minRemainingBudgetMs: this.retryPolicy.minRemainingBudgetMs,
+            willRetry: false,
+            outcome: "ERROR",
+            model: this.name,
+            environmentType,
+          });
+          return lastFailure;
+        }
+
+        // Fallo definitivo (no reintentable o agotados los 3 intentos)
+        console.error("[AI][GeminiProvider] Fallo en comunicación con Gemini", {
+          attempt,
+          maxAttempts,
+          errorCode: classified.code,
+          httpStatus: classified.httpStatus ?? null,
+          sdkStatus: classified.sdkStatus,
+          isTimeout: classified.isTimeout,
+          attemptElapsedMs,
+          remainingBudgetMs,
+          willRetry: false,
+          outcome: "ERROR",
+          model: this.name,
+          environmentType,
+        });
+        return lastFailure;
+      } finally {
+        if (timeoutId !== null) {
+          clearTimeout(timeoutId);
+        }
       }
     }
+
+    return lastFailure;
   }
 }
