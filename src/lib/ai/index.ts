@@ -9,5 +9,6 @@ export * from "./gemini-provider";
 export * from "./provider-factory";
 export * from "./planning-engine";
 export * from "./config";
+export * from "./rate-limiter";
 export * from "./volume-rules";
 export * from "./catalog-helper";
