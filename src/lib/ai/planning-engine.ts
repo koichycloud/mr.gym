@@ -2,8 +2,13 @@ import { randomUUID } from "crypto";
 import prisma from "../prisma";
 import { collectPlanningData } from "./data-collector";
 import { sanitizePlanningAIInput } from "./sanitizer";
-import { buildPlanningPrompt } from "./prompt-builder";
-import { parseAndValidateAIOutput } from "./parser";
+import { buildPlanningPrompt, buildSplitPlanningPrompts } from "./prompt-builder";
+import {
+  parseAndValidateAIOutput,
+  parseAndValidateTrainingAIOutput,
+  parseAndValidateNutritionAIOutput,
+  unifyAndValidateSplitAIOutput,
+} from "./parser";
 import { evaluatePlanningSafety } from "./safety-evaluator";
 import { getActiveExerciseCatalog, reconcilePlanTrainingExercises } from "./catalog-helper";
 import { getAIPlanningProvider } from "./provider-factory";
@@ -12,7 +17,14 @@ import {
   PlanningEngineResult,
   AIPlanningProvider,
   AIProviderResponse,
+  AIProviderMetrics,
+  AIPartKind,
 } from "./types";
+import {
+  PlanningAIOutput,
+  TrainingAIOutput,
+  NutritionAIOutput,
+} from "../validations";
 
 function logStage(
   correlationId: string,
@@ -100,12 +112,7 @@ export async function executePlanningGeneration(
     };
   }
 
-  // 4. Ensamblado del prompt estructurado con catálogo de ejercicios oficial
-  const tPrompt = Date.now();
-  const prompt = buildPlanningPrompt(sanitizedInput, activeCatalog);
-  logStage(correlationId, "prompt_build", Date.now() - tPrompt);
-
-  // Validar si el usuarioId existe físicamente en BD (para evitar FK violations con mocks o tokens de test)
+  // 4. Validar si el usuarioId existe físicamente en BD (para evitar FK violations con mocks o tokens de test)
   let validUsuarioId: string | null = null;
   if (options.userId) {
     try {
@@ -119,44 +126,19 @@ export async function executePlanningGeneration(
     }
   }
 
-  // 5. Invocación del proveedor IA (Mock o Real según configuración)
-  const tProvider = Date.now();
-  let aiResponse: AIProviderResponse;
-  try {
-    aiResponse = await provider.generateStructuredPlan(sanitizedInput, prompt);
-  } catch {
-    aiResponse = {
-      success: false,
-      errorCode: "PROVIDER_ERROR",
-      error: "Error inesperado al invocar al proveedor de Inteligencia Artificial.",
-      metrics: {
-        tiempoGeneracionMs: Date.now() - tProvider,
-      },
-    };
-  }
-  logStage(correlationId, "provider_call", Date.now() - tProvider, {
-    provider: provider.name,
-    success: aiResponse.success,
-    errorCode: aiResponse.errorCode ?? null,
-    isTimeout: Boolean(aiResponse.isTimeout),
-    promptTokens: aiResponse.metrics?.promptTokens ?? null,
-    completionTokens: aiResponse.metrics?.completionTokens ?? null,
-  });
-
-  // 6. Manejo de fallo a nivel de comunicación del proveedor (Error / Timeout)
-  if (!aiResponse.success || !aiResponse.rawText) {
-    const errorMsg = aiResponse.error || "Fallo desconocido en la comunicación con el proveedor IA.";
-
-    let generacionId: string | undefined;
+  const persistErrorGeneration = async (
+    stageTag: "db_persist_error_record" | "db_persist_zod_error",
+    errorMsg: string,
+    metrics: AIProviderMetrics | undefined,
+    rawOutputPayload: any
+  ): Promise<string | undefined> => {
     try {
-      const tDbErr = Date.now();
+      const tDb = Date.now();
       const errorRecord = await prisma.$transaction(async (tx) => {
-        // Bloqueo pesimista de fila en PerfilPlanificacion para serializar la asignación de correlativos
         await tx.$queryRawUnsafe(
           `SELECT id FROM "PerfilPlanificacion" WHERE id = $1 FOR UPDATE`,
           rawData.perfil.id
         );
-
         const maxResult = await tx.$queryRawUnsafe<{ max_num: number | null }[]>(
           `SELECT MAX("numeroGeneracion") as max_num FROM "GeneracionIA" WHERE "perfilPlanificacionId" = $1`,
           rawData.perfil.id
@@ -175,113 +157,329 @@ export async function executePlanningGeneration(
             estado: "ERROR",
             requiresHumanReview: true,
             banderasAdvertencia: [errorMsg],
-            promptTokens: aiResponse.metrics?.promptTokens || null,
-            completionTokens: aiResponse.metrics?.completionTokens || null,
-            tiempoGeneracionMs: aiResponse.metrics?.tiempoGeneracionMs || null,
+            promptTokens: metrics?.promptTokens || null,
+            completionTokens: metrics?.completionTokens || null,
+            tiempoGeneracionMs: metrics?.tiempoGeneracionMs || null,
             inputSnapshot: sanitizedInput as any,
-            rawOutput: { error: errorMsg, isTimeout: Boolean(aiResponse.isTimeout) },
+            rawOutput: rawOutputPayload,
           },
         });
       });
-      generacionId = errorRecord.id;
-      logStage(correlationId, "db_persist_error_record", Date.now() - tDbErr, {
+      logStage(correlationId, stageTag, Date.now() - tDb, {
         estado: "ERROR",
         totalMs: Date.now() - pipelineStart,
       });
+      return errorRecord.id;
     } catch {
       console.error("[AI][PlanningEngine] No se pudo persistir registro ERROR en GeneracionIA", {
         correlationId,
+        stageTag,
         totalMs: Date.now() - pipelineStart,
       });
+      return undefined;
     }
+  };
 
-    return {
-      success: false,
-      correlationId,
-      generacionId,
-      perfilId: rawData.perfil.id,
-      socioId: rawData.socio.id,
-      requiresHumanReview: true,
-      banderasAdvertencia: [errorMsg],
-      metrics: aiResponse.metrics,
-      error: errorMsg,
-    };
-  }
+  let validatedOutputData: PlanningAIOutput;
+  let effectiveMetrics: AIProviderMetrics | undefined;
 
-  // 7. Parseo JSON y Validación estricta con Zod
-  const tParse = Date.now();
-  const parseResult = parseAndValidateAIOutput(aiResponse.rawText);
-  logStage(correlationId, "zod_parse", Date.now() - tParse, {
-    success: parseResult.success,
-  });
+  // =========================================================================
+  // 5–7A. FLUJO PARALELO DIVIDIDO (ENTRENAMIENTO + ALIMENTACIÓN EN PARALELO)
+  // =========================================================================
+  if (typeof provider.generateParallelPlan === "function") {
+    const tPrompt = Date.now();
+    const splitPrompts = buildSplitPlanningPrompts(sanitizedInput, activeCatalog);
+    logStage(correlationId, "prompt_build", Date.now() - tPrompt, {
+      mode: "parallel_split",
+    });
 
-  if (!parseResult.success || !parseResult.data) {
-    const errorMsg = parseResult.error || "La respuesta del proveedor IA no cumplió con el schema validado.";
+    let cachedTrainingData: TrainingAIOutput | undefined;
+    let cachedNutritionData: NutritionAIOutput | undefined;
 
-    let generacionId: string | undefined;
+    const tProvider = Date.now();
+    let parallelRes: Awaited<ReturnType<NonNullable<AIPlanningProvider["generateParallelPlan"]>>>;
+
     try {
-      const tDbInvalid = Date.now();
-      const invalidRecord = await prisma.$transaction(async (tx) => {
-        await tx.$queryRawUnsafe(
-          `SELECT id FROM "PerfilPlanificacion" WHERE id = $1 FOR UPDATE`,
-          rawData.perfil.id
-        );
-
-        const maxResult = await tx.$queryRawUnsafe<{ max_num: number | null }[]>(
-          `SELECT MAX("numeroGeneracion") as max_num FROM "GeneracionIA" WHERE "perfilPlanificacionId" = $1`,
-          rawData.perfil.id
-        );
-        const numeroGeneracion = Number(maxResult[0]?.max_num || 0) + 1;
-
-        return await tx.generacionIA.create({
-          data: {
-            socioId: rawData.socio.id,
-            perfilPlanificacionId: rawData.perfil.id,
-            entrenadorId: rawData.perfil.entrenadorId,
-            usuarioId: validUsuarioId,
-            numeroGeneracion,
-            modeloUtilizado: provider.name,
-            versionSchema: "2.0",
-            estado: "ERROR",
-            requiresHumanReview: true,
-            banderasAdvertencia: [errorMsg],
-            promptTokens: aiResponse.metrics?.promptTokens || null,
-            completionTokens: aiResponse.metrics?.completionTokens || null,
-            tiempoGeneracionMs: aiResponse.metrics?.tiempoGeneracionMs || null,
-            inputSnapshot: sanitizedInput as any,
-            rawOutput: parseResult.rawJson || { rawText: aiResponse.rawText },
-          },
-        });
-      });
-      generacionId = invalidRecord.id;
-      logStage(correlationId, "db_persist_zod_error", Date.now() - tDbInvalid, {
-        estado: "ERROR",
-        totalMs: Date.now() - pipelineStart,
+      parallelRes = await provider.generateParallelPlan(sanitizedInput, splitPrompts, {
+        correlationId,
+        socioId: rawData.socio.id,
+        validatePart: (part: AIPartKind, rawText: string) => {
+          if (part === "training") {
+            const tr = parseAndValidateTrainingAIOutput(rawText);
+            if (tr.success && tr.data) {
+              cachedTrainingData = tr.data;
+              return { valid: true };
+            }
+            return { valid: false, error: tr.error, rawJson: tr.rawJson };
+          } else {
+            const nu = parseAndValidateNutritionAIOutput(rawText);
+            if (nu.success && nu.data) {
+              cachedNutritionData = nu.data;
+              return { valid: true };
+            }
+            return { valid: false, error: nu.error, rawJson: nu.rawJson };
+          }
+        },
+        onPartComplete: (partDiag) => {
+          logStage(correlationId, `part_${partDiag.part}_ready`, partDiag.elapsedMs, {
+            attempts: partDiag.attempts,
+            promptTokens: partDiag.promptTokens ?? null,
+            completionTokens: partDiag.completionTokens ?? null,
+          });
+        },
       });
     } catch {
-      console.error("[AI][PlanningEngine] No se pudo persistir registro ERROR de Zod en GeneracionIA", {
-        correlationId,
-        totalMs: Date.now() - pipelineStart,
-      });
+      const elapsed = Date.now() - tProvider;
+      parallelRes = {
+        success: false,
+        errorCode: "PROVIDER_ERROR",
+        error: "Error inesperado al invocar la generación paralela del proveedor IA.",
+        isTimeout: false,
+        partes: {
+          training: {
+            part: "training",
+            success: false,
+            attempts: 0,
+            elapsedMs: elapsed,
+            errorCode: "PROVIDER_ERROR",
+          },
+          nutrition: {
+            part: "nutrition",
+            success: false,
+            attempts: 0,
+            elapsedMs: elapsed,
+            errorCode: "PROVIDER_ERROR",
+          },
+        },
+        metrics: { tiempoGeneracionMs: elapsed },
+      };
     }
 
-    return {
-      success: false,
-      correlationId,
-      generacionId,
-      perfilId: rawData.perfil.id,
-      socioId: rawData.socio.id,
-      requiresHumanReview: true,
-      banderasAdvertencia: [errorMsg],
-      metrics: aiResponse.metrics,
-      error: errorMsg,
-    };
+    effectiveMetrics = parallelRes.metrics;
+
+    logStage(correlationId, "provider_call", Date.now() - tProvider, {
+      provider: provider.name,
+      mode: "parallel_split",
+      success: parallelRes.success,
+      errorCode: parallelRes.errorCode ?? null,
+      isTimeout: Boolean(parallelRes.isTimeout),
+      trainingSuccess: parallelRes.partes.training.success,
+      trainingAttempts: parallelRes.partes.training.attempts,
+      trainingMs: parallelRes.partes.training.elapsedMs,
+      nutritionSuccess: parallelRes.partes.nutrition.success,
+      nutritionAttempts: parallelRes.partes.nutrition.attempts,
+      nutritionMs: parallelRes.partes.nutrition.elapsedMs,
+      promptTokens: parallelRes.metrics?.promptTokens ?? null,
+      completionTokens: parallelRes.metrics?.completionTokens ?? null,
+    });
+
+    if (
+      !parallelRes.success ||
+      !parallelRes.trainingRawText ||
+      !parallelRes.nutritionRawText
+    ) {
+      const errorMsg =
+        parallelRes.error ||
+        "Fallo desconocido en la generación paralela con el proveedor IA.";
+
+      const isValidationErr = parallelRes.errorCode === "VALIDATION_ERROR";
+      if (isValidationErr) {
+        logStage(correlationId, "zod_parse", 0, { success: false, mode: "parallel_split" });
+      }
+
+      const generacionId = await persistErrorGeneration(
+        isValidationErr ? "db_persist_zod_error" : "db_persist_error_record",
+        errorMsg,
+        effectiveMetrics,
+        {
+          error: errorMsg,
+          errorCode: parallelRes.errorCode ?? "PROVIDER_ERROR",
+          isTimeout: Boolean(parallelRes.isTimeout),
+          partes: parallelRes.partes,
+          ...(parallelRes.validationRawJson ? { invalidPayload: parallelRes.validationRawJson } : {}),
+        }
+      );
+
+      return {
+        success: false,
+        correlationId,
+        generacionId,
+        perfilId: rawData.perfil.id,
+        socioId: rawData.socio.id,
+        requiresHumanReview: true,
+        banderasAdvertencia: [errorMsg],
+        metrics: effectiveMetrics,
+        error: errorMsg,
+      };
+    }
+
+    // Parseo individual (si el proveedor personalizado no invocó validatePart) + Unificación + Zod integral original
+    const tParse = Date.now();
+    const trParsed = cachedTrainingData
+      ? { success: true as const, data: cachedTrainingData }
+      : parseAndValidateTrainingAIOutput(parallelRes.trainingRawText);
+    const nuParsed = cachedNutritionData
+      ? { success: true as const, data: cachedNutritionData }
+      : parseAndValidateNutritionAIOutput(parallelRes.nutritionRawText);
+
+    if (!trParsed.success || !trParsed.data || !nuParsed.success || !nuParsed.data) {
+      logStage(correlationId, "zod_parse", Date.now() - tParse, {
+        success: false,
+        mode: "parallel_split",
+      });
+      const errorMsg =
+        (!trParsed.success ? trParsed.error : nuParsed.error) ||
+        "La respuesta del proveedor IA no cumplió con la estructura requerida.";
+      const generacionId = await persistErrorGeneration(
+        "db_persist_zod_error",
+        errorMsg,
+        effectiveMetrics,
+        {
+          error: errorMsg,
+          partes: parallelRes.partes,
+        }
+      );
+      return {
+        success: false,
+        correlationId,
+        generacionId,
+        perfilId: rawData.perfil.id,
+        socioId: rawData.socio.id,
+        requiresHumanReview: true,
+        banderasAdvertencia: [errorMsg],
+        metrics: effectiveMetrics,
+        error: errorMsg,
+      };
+    }
+
+    const unifiedResult = unifyAndValidateSplitAIOutput(trParsed.data, nuParsed.data);
+    logStage(correlationId, "zod_parse", Date.now() - tParse, {
+      success: unifiedResult.success,
+      mode: "parallel_split",
+    });
+
+    if (!unifiedResult.success || !unifiedResult.data) {
+      const errorMsg =
+        unifiedResult.error ||
+        "La respuesta IA unificada no cumplió con el schema validado.";
+      const generacionId = await persistErrorGeneration(
+        "db_persist_zod_error",
+        errorMsg,
+        effectiveMetrics,
+        {
+          error: errorMsg,
+          partes: parallelRes.partes,
+          rawUnified: unifiedResult.rawJson,
+        }
+      );
+      return {
+        success: false,
+        correlationId,
+        generacionId,
+        perfilId: rawData.perfil.id,
+        socioId: rawData.socio.id,
+        requiresHumanReview: true,
+        banderasAdvertencia: [errorMsg],
+        metrics: effectiveMetrics,
+        error: errorMsg,
+      };
+    }
+
+    validatedOutputData = unifiedResult.data;
+  } else {
+    // =======================================================================
+    // 5–7B. COMPATIBILIDAD CON PROVEEDORES MOCK / STUBS DE UNA SOLA LLAMADA
+    // =======================================================================
+    const tPrompt = Date.now();
+    const prompt = buildPlanningPrompt(sanitizedInput, activeCatalog);
+    logStage(correlationId, "prompt_build", Date.now() - tPrompt, {
+      mode: "single",
+    });
+
+    const tProvider = Date.now();
+    let aiResponse: AIProviderResponse;
+    try {
+      aiResponse = await provider.generateStructuredPlan(sanitizedInput, prompt);
+    } catch {
+      aiResponse = {
+        success: false,
+        errorCode: "PROVIDER_ERROR",
+        error: "Error inesperado al invocar al proveedor de Inteligencia Artificial.",
+        metrics: {
+          tiempoGeneracionMs: Date.now() - tProvider,
+        },
+      };
+    }
+    effectiveMetrics = aiResponse.metrics;
+
+    logStage(correlationId, "provider_call", Date.now() - tProvider, {
+      provider: provider.name,
+      mode: "single",
+      success: aiResponse.success,
+      errorCode: aiResponse.errorCode ?? null,
+      isTimeout: Boolean(aiResponse.isTimeout),
+      promptTokens: aiResponse.metrics?.promptTokens ?? null,
+      completionTokens: aiResponse.metrics?.completionTokens ?? null,
+    });
+
+    if (!aiResponse.success || !aiResponse.rawText) {
+      const errorMsg =
+        aiResponse.error || "Fallo desconocido en la comunicación con el proveedor IA.";
+      const generacionId = await persistErrorGeneration(
+        "db_persist_error_record",
+        errorMsg,
+        effectiveMetrics,
+        { error: errorMsg, isTimeout: Boolean(aiResponse.isTimeout) }
+      );
+      return {
+        success: false,
+        correlationId,
+        generacionId,
+        perfilId: rawData.perfil.id,
+        socioId: rawData.socio.id,
+        requiresHumanReview: true,
+        banderasAdvertencia: [errorMsg],
+        metrics: effectiveMetrics,
+        error: errorMsg,
+      };
+    }
+
+    const tParse = Date.now();
+    const parseResult = parseAndValidateAIOutput(aiResponse.rawText);
+    logStage(correlationId, "zod_parse", Date.now() - tParse, {
+      success: parseResult.success,
+      mode: "single",
+    });
+
+    if (!parseResult.success || !parseResult.data) {
+      const errorMsg =
+        parseResult.error || "La respuesta del proveedor IA no cumplió con el schema validado.";
+      const generacionId = await persistErrorGeneration(
+        "db_persist_zod_error",
+        errorMsg,
+        effectiveMetrics,
+        parseResult.rawJson || { rawText: aiResponse.rawText }
+      );
+      return {
+        success: false,
+        correlationId,
+        generacionId,
+        perfilId: rawData.perfil.id,
+        socioId: rawData.socio.id,
+        requiresHumanReview: true,
+        banderasAdvertencia: [errorMsg],
+        metrics: effectiveMetrics,
+        error: errorMsg,
+      };
+    }
+
+    validatedOutputData = parseResult.data;
   }
 
   // 8. Reconciliación Determinista de Ejercicios contra Catálogo Activo (FASE C)
   const tSafety = Date.now();
   const reconciliation = reconcilePlanTrainingExercises(
-    parseResult.data.planEntrenamiento,
+    validatedOutputData.planEntrenamiento,
     activeCatalog
   );
 
@@ -289,7 +487,7 @@ export async function executePlanningGeneration(
 
   // 9. Evaluación de Seguridad Biomecánica, Nutricional y Catálogo
   const candidateOutput = {
-    ...parseResult.data,
+    ...validatedOutputData,
     planEntrenamiento: planEntrenamientoReconciliado,
   };
 
@@ -343,9 +541,9 @@ export async function executePlanningGeneration(
           estado: "GENERADO",
           requiresHumanReview: safetyEvaluation.requiresHumanReview,
           banderasAdvertencia: safetyEvaluation.banderasAdvertencia as any,
-          promptTokens: aiResponse.metrics?.promptTokens || null,
-          completionTokens: aiResponse.metrics?.completionTokens || null,
-          tiempoGeneracionMs: aiResponse.metrics?.tiempoGeneracionMs || null,
+          promptTokens: effectiveMetrics?.promptTokens || null,
+          completionTokens: effectiveMetrics?.completionTokens || null,
+          tiempoGeneracionMs: effectiveMetrics?.tiempoGeneracionMs || null,
           inputSnapshot: sanitizedInput as any,
           rawOutput: finalizedOutput as any,
         },
@@ -366,7 +564,7 @@ export async function executePlanningGeneration(
       output: finalizedOutput,
       requiresHumanReview: safetyEvaluation.requiresHumanReview,
       banderasAdvertencia: safetyEvaluation.banderasAdvertencia,
-      metrics: aiResponse.metrics,
+      metrics: effectiveMetrics,
     };
   } catch {
     console.error("[AI][PlanningEngine] Error de base de datos al guardar GeneracionIA", {
@@ -382,7 +580,7 @@ export async function executePlanningGeneration(
       socioId: rawData.socio.id,
       requiresHumanReview: true,
       banderasAdvertencia: [errorMsg],
-      metrics: aiResponse.metrics,
+      metrics: effectiveMetrics,
       error: errorMsg,
     };
   }

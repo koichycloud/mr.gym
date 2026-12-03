@@ -465,6 +465,36 @@ export const planningAIOutputSchema = z.object({
 
 export type PlanningAIOutput = z.infer<typeof planningAIOutputSchema>
 
+// 4B. ESQUEMAS SEPARADOS PARA GENERACIÓN PARALELA (ENTRENAMIENTO + ALIMENTACIÓN)
+export const trainingAIOutputSchema = z.object({
+    metadataGeneracion: z.object({
+        versionSchema: z.literal("2.0"),
+        timestamp: z.string(),
+        resumenEstrategia: z.string().min(1),
+        nivelInicialRecomendado: z.number().int().min(1).max(6),
+        justificacionNivelInicial: z.string().min(1),
+    }),
+    planEntrenamiento: planEntrenamientoJSONSchema,
+    evaluacionSeguridad: z.object({
+        requiresHumanReview: z.boolean(),
+        banderasAdvertencia: z.array(z.string()),
+        observacionesMedicasDeclaradas: z.string(),
+    }),
+})
+
+export type TrainingAIOutput = z.infer<typeof trainingAIOutputSchema>
+
+export const nutritionAIOutputSchema = z.object({
+    planAlimentacion: planAlimentacionJSONSchema,
+    evaluacionSeguridad: z.object({
+        requiresHumanReview: z.boolean(),
+        banderasAdvertencia: z.array(z.string()),
+        alergiasDetectadasYMitigadas: z.array(z.string()),
+    }),
+})
+
+export type NutritionAIOutput = z.infer<typeof nutritionAIOutputSchema>
+
 // ============================================================================
 // 5. BIBLIOTECA DE EJERCICIOS (FASE 6)
 // ============================================================================

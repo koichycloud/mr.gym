@@ -1,9 +1,29 @@
 import { PlanningAIInput, PlanningAIOutput } from "../validations";
 
+export type AIPartKind = "training" | "nutrition";
+
+export interface AIPartDiagnostics {
+  part: AIPartKind;
+  success: boolean;
+  attempts: number;
+  elapsedMs: number;
+  promptTokens?: number;
+  completionTokens?: number;
+  errorCode?: AIProviderErrorCode | "VALIDATION_ERROR" | "CANCELLED_BY_SIBLING";
+  httpStatus?: number | null;
+  isTimeout?: boolean;
+  cancelledBySibling?: boolean;
+  error?: string;
+}
+
 export interface AIProviderMetrics {
   promptTokens?: number;
   completionTokens?: number;
   tiempoGeneracionMs?: number;
+  partes?: {
+    training: AIPartDiagnostics;
+    nutrition: AIPartDiagnostics;
+  };
 }
 
 export type AIProviderErrorCode =
@@ -28,12 +48,47 @@ export interface AIProviderResponse {
   isTimeout?: boolean;
 }
 
+export interface SplitPlanningPrompts {
+  training: { systemPrompt: string; userPrompt: string };
+  nutrition: { systemPrompt: string; userPrompt: string };
+}
+
+export interface AIParallelGenerationOptions {
+  correlationId?: string;
+  socioId?: string;
+  onPartComplete?: (part: AIPartDiagnostics) => void;
+  validatePart?: (
+    part: AIPartKind,
+    rawText: string
+  ) => { valid: boolean; error?: string; rawJson?: any };
+}
+
+export interface AIParallelProviderResponse {
+  success: boolean;
+  trainingRawText?: string;
+  nutritionRawText?: string;
+  metrics?: AIProviderMetrics;
+  partes: {
+    training: AIPartDiagnostics;
+    nutrition: AIPartDiagnostics;
+  };
+  error?: string;
+  errorCode?: AIProviderErrorCode | "VALIDATION_ERROR";
+  isTimeout?: boolean;
+  validationRawJson?: any;
+}
+
 export interface AIPlanningProvider {
   name: string;
   generateStructuredPlan(
     input: PlanningAIInput,
     prompt: { systemPrompt: string; userPrompt: string }
   ): Promise<AIProviderResponse>;
+  generateParallelPlan?(
+    input: PlanningAIInput,
+    prompts: SplitPlanningPrompts,
+    options?: AIParallelGenerationOptions
+  ): Promise<AIParallelProviderResponse>;
 }
 
 export interface PlanningEngineOptions {

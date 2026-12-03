@@ -501,17 +501,26 @@ async function runRetry503Suite() {
         },
       });
 
-      // A) Dos 503 y 3.er intento exitoso -> debe crear EXACTAMENTE 1 GeneracionIA (GENERADO) y 1 AuditLog (GENERAR_PLAN_IA)
-      let okCalls = 0;
+      // A) Dos 503 en rama training (recupera en su 3.er intento) + nutrition exitosa en 1.er intento
+      //    -> debe crear EXACTAMENTE 1 GeneracionIA (GENERADO) y 1 AuditLog (GENERAR_PLAN_IA)
+      let trainingCalls = 0;
+      let nutritionCalls = 0;
       const recoveringProvider = new GeminiAIPlanningProvider(
         "fake-local-key",
         90000,
         "gemini-3.6-flash",
         {
           models: {
-            async generateContent() {
-              okCalls++;
-              if (okCalls <= 2) throw make503Error();
+            async generateContent(params) {
+              const isTraining = Boolean(
+                (params.config?.responseSchema as any)?.properties?.planEntrenamiento
+              );
+              if (isTraining) {
+                trainingCalls++;
+                if (trainingCalls <= 2) throw make503Error();
+              } else {
+                nutritionCalls++;
+              }
               return {
                 text: validPlanJson,
                 usageMetadata: { promptTokenCount: 900, candidatesTokenCount: 2500 },
@@ -529,7 +538,10 @@ async function runRetry503Suite() {
         bypassLock: true,
       });
 
-      assert(okActionRes.success === true && okCalls === 3, "Caso 9a: recuperación tras dos 503 completa en el 3.er intento");
+      assert(
+        okActionRes.success === true && trainingCalls === 3 && nutritionCalls === 1,
+        `Caso 9a: recuperación tras dos 503 completa en el 3.er intento de training (training=${trainingCalls}, nutrition=${nutritionCalls})`
+      );
       const gensAfterRecovery = await prisma.generacionIA.findMany({ where: { socioId: testSocioId } });
       assert(
         gensAfterRecovery.length === 1 && gensAfterRecovery[0].estado === "GENERADO",
@@ -562,15 +574,20 @@ async function runRetry503Suite() {
       );
 
       // B) Tres 503 definitivos -> debe crear EXACTAMENTE 1 registro ERROR adicional y 1 AuditLog de error
-      let failCalls = 0;
+      let failTrainingCalls = 0;
+      let failNutritionCalls = 0;
       const exhaustedProvider = new GeminiAIPlanningProvider(
         "fake-local-key",
         90000,
         "gemini-3.6-flash",
         {
           models: {
-            async generateContent() {
-              failCalls++;
+            async generateContent(params) {
+              const isTraining = Boolean(
+                (params.config?.responseSchema as any)?.properties?.planEntrenamiento
+              );
+              if (isTraining) failTrainingCalls++;
+              else failNutritionCalls++;
               throw make503Error();
             },
           },
@@ -584,7 +601,13 @@ async function runRetry503Suite() {
         provider: exhaustedProvider,
         bypassLock: true,
       });
-      assert(failActionRes.success === false && failCalls === 3, "Caso 9b: 3 fallos 503 agotan intentos y retornan error");
+      assert(
+        failActionRes.success === false &&
+          failTrainingCalls <= 3 &&
+          failNutritionCalls <= 3 &&
+          (failTrainingCalls === 3 || failNutritionCalls === 3),
+        `Caso 9b: 3 fallos 503 agotan intentos por llamada y retornan error (training=${failTrainingCalls}, nutrition=${failNutritionCalls})`
+      );
 
       const gensAfterFail = await prisma.generacionIA.findMany({
         where: { socioId: testSocioId },
