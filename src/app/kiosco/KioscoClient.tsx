@@ -9,6 +9,7 @@ import {
   clearAutoReloadGuard,
 } from '@/lib/kiosco-error'
 import { CheckCircle, XCircle, AlertTriangle, ScanLine, Dumbbell, DoorOpen, Clock, Keyboard, RefreshCw, WifiOff, ServerCrash } from 'lucide-react'
+import fondoNavidadKiosco from '../../../public/images/kiosk/fondo-navidad-mr-gym.webp'
 
 type KioskState =
   | 'IDLE'
@@ -642,33 +643,40 @@ function KioscoClientContent({ serverDeploymentId = 'local' }: KioscoClientProps
         }
 
         return (
-            <div className="flex flex-col items-center justify-center text-center opacity-90 transition-opacity hover:opacity-100 w-full max-w-6xl mx-auto px-8 animate-in fade-in duration-500">
-                <h1 className="text-5xl font-semibold text-white/50 tracking-widest uppercase mb-12">
-                    Selecciona tu Acción
-                </h1>
+            <div className="flex flex-col items-center justify-between text-center w-full min-h-screen max-w-[95vw] xl:max-w-[1720px] mx-auto px-4 md:px-8 py-5 md:py-8 lg:py-10 animate-in fade-in duration-500">
+                <div className="flex items-center gap-3 md:gap-4 bg-zinc-950/75 backdrop-blur-md px-6 md:px-10 py-2.5 md:py-3.5 rounded-full border border-amber-200/20 shadow-[0_8px_32px_rgba(0,0,0,0.65)]">
+                    <img
+                        src="/icons/icon-512x512.png"
+                        alt="Logo Mr. Gym"
+                        className="w-8 h-8 md:w-11 md:h-11 object-contain shrink-0"
+                    />
+                    <h1 className="text-xl sm:text-2xl md:text-3xl lg:text-4xl font-bold text-white/95 tracking-widest uppercase drop-shadow-md">
+                        Selecciona tu Acción
+                    </h1>
+                </div>
                 
-                <div className="flex gap-[80px] w-full max-w-5xl justify-center mb-16">
+                <div className="flex flex-col sm:flex-row items-center justify-center sm:justify-between gap-6 sm:gap-8 w-full my-auto py-4">
                     <button 
                         onClick={(e) => { e.stopPropagation(); setSelectedMode('ENTRADA'); resetIdleTimer(); }}
-                        className={`flex-1 py-16 rounded-[4rem] border-8 transition-colors duration-200 cursor-pointer pointer-events-auto ${selectedMode === 'ENTRADA' || selectedMode === 'AUTO' ? 'bg-zinc-900 border-green-500 shadow-[0_0_20px_rgba(34,197,94,0.4)]' : 'bg-zinc-900/60 border-green-900/40 opacity-80'}`}
+                        className={`w-full sm:w-[270px] md:w-[310px] lg:w-[370px] xl:w-[430px] px-6 py-7 md:py-10 lg:py-12 rounded-[2.25rem] lg:rounded-[3.25rem] border-[6px] lg:border-8 backdrop-blur-md flex items-center justify-center transition-all duration-200 cursor-pointer pointer-events-auto shadow-[0_16px_48px_rgba(0,0,0,0.7)] ${selectedMode === 'ENTRADA' || selectedMode === 'AUTO' ? 'bg-zinc-950/80 border-green-400 shadow-[0_0_28px_rgba(34,197,94,0.55)]' : 'bg-zinc-950/65 border-green-900/60 opacity-85 hover:opacity-100'}`}
                     >
-                        <h2 className={`text-7xl font-black tracking-widest ${selectedMode === 'ENTRADA' || selectedMode === 'AUTO' ? 'text-green-400' : 'text-green-900'}`}>ENTRADA</h2>
+                        <h2 className={`text-4xl md:text-5xl xl:text-6xl font-black tracking-wider drop-shadow-md ${selectedMode === 'ENTRADA' || selectedMode === 'AUTO' ? 'text-green-400' : 'text-green-600/80'}`}>ENTRADA</h2>
                     </button>
                     
                     <button 
                         onClick={(e) => { e.stopPropagation(); setSelectedMode('SALIDA'); resetIdleTimer(); }}
-                        className={`flex-1 py-16 rounded-[4rem] border-8 transition-colors duration-200 cursor-pointer pointer-events-auto ${selectedMode === 'SALIDA' ? 'bg-zinc-900 border-blue-500 shadow-[0_0_20px_rgba(59,130,246,0.4)]' : 'bg-zinc-900/60 border-blue-900/40 opacity-80'}`}
+                        className={`w-full sm:w-[270px] md:w-[310px] lg:w-[370px] xl:w-[430px] px-6 py-7 md:py-10 lg:py-12 rounded-[2.25rem] lg:rounded-[3.25rem] border-[6px] lg:border-8 backdrop-blur-md flex items-center justify-center transition-all duration-200 cursor-pointer pointer-events-auto shadow-[0_16px_48px_rgba(0,0,0,0.7)] ${selectedMode === 'SALIDA' ? 'bg-zinc-950/80 border-blue-400 shadow-[0_0_28px_rgba(59,130,246,0.55)]' : 'bg-zinc-950/65 border-blue-900/60 opacity-85 hover:opacity-100'}`}
                     >
-                        <h2 className={`text-7xl font-black tracking-widest ${selectedMode === 'SALIDA' ? 'text-blue-400' : 'text-blue-900'}`}>SALIDA</h2>
+                        <h2 className={`text-4xl md:text-5xl xl:text-6xl font-black tracking-wider drop-shadow-md ${selectedMode === 'SALIDA' ? 'text-blue-400' : 'text-blue-500/80'}`}>SALIDA</h2>
                     </button>
                 </div>
 
-                <div className="relative mb-12">
-                    <ScanLine size={120} className="text-white/40 relative" />
+                <div className="flex items-center justify-center gap-3.5 md:gap-5 bg-zinc-950/80 backdrop-blur-md px-7 md:px-12 py-3.5 md:py-5 rounded-full border border-white/20 shadow-[0_12px_40px_rgba(0,0,0,0.75)]">
+                    <ScanLine size={44} className="text-amber-300/90 shrink-0" />
+                    <p className="text-xl sm:text-2xl md:text-3xl lg:text-4xl font-bold text-white tracking-[0.16em] uppercase drop-shadow-sm">
+                        Escanea tu Código
+                    </p>
                 </div>
-                <p className="text-5xl font-bold text-white tracking-[0.2em] bg-zinc-900/80 px-16 py-8 rounded-full border border-white/10 uppercase">
-                    Escanea tu Código
-                </p>
             </div>
         )
     }
@@ -683,7 +691,7 @@ function KioscoClientContent({ serverDeploymentId = 'local' }: KioscoClientProps
         if (state === 'ERROR_SERVER') return 'bg-gradient-to-b from-rose-950 via-zinc-950 to-black'
         if (state === 'ERROR_CONNECTION') return 'bg-gradient-to-b from-amber-950 via-amber-900 to-black'
         if (state === 'SCREENSAVER') return 'bg-black'
-        return 'bg-gradient-to-br from-[#4a2e15] via-[#241306] to-[#0a0502]'
+        return 'bg-[#0a0502]'
     }
 
     const shortBuildTag = serverDeploymentId && serverDeploymentId !== 'local'
@@ -693,13 +701,27 @@ function KioscoClientContent({ serverDeploymentId = 'local' }: KioscoClientProps
     return (
         <div className={`min-h-screen w-full relative flex flex-col items-center justify-center overflow-hidden transition-colors duration-1000 select-none ${getBgColor()}`}>
             
-            {/* Marca de agua gigante de fondo para iluminar la pantalla oscura */}
-            {(state === 'IDLE' || state === 'SCREENSAVER') && (
-                <div className="absolute inset-0 pointer-events-none flex items-center justify-center z-0 opacity-40 transition-opacity duration-1000 -translate-y-[5%] translate-x-[18px]">
-                    <img 
-                        src="/icons/icon-512x512.png" 
-                        alt="Logo Mr Gym Fondo" 
-                        className="w-[90vw] h-[90vh] max-w-[1000px] max-h-[1000px] object-contain" 
+            {/* Fondo navideño oficial en doble capa (relleno panorámico + imagen original completa en contain) */}
+            {state === 'IDLE' && (
+                <div className="absolute inset-0 pointer-events-none overflow-hidden z-0 bg-[#0a0502]">
+                    <img
+                        src={fondoNavidadKiosco.src}
+                        alt=""
+                        aria-hidden="true"
+                        className="absolute inset-0 w-full h-full object-cover object-center scale-110 blur-2xl brightness-[0.52] saturate-110"
+                    />
+                    <img
+                        src={fondoNavidadKiosco.src}
+                        alt="Fondo Navideño Mr. Gym"
+                        className="relative w-full h-full object-contain object-center"
+                        style={{
+                            WebkitMaskImage: 'linear-gradient(to right, transparent 0%, black 5%, black 95%, transparent 100%)',
+                            maskImage: 'linear-gradient(to right, transparent 0%, black 5%, black 95%, transparent 100%)',
+                        }}
+                    />
+                    <div
+                        aria-hidden="true"
+                        className="absolute inset-0 bg-gradient-to-b from-black/50 via-black/15 to-black/60"
                     />
                 </div>
             )}
