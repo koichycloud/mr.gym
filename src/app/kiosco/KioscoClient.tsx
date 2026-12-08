@@ -9,6 +9,12 @@ import {
   clearAutoReloadGuard,
 } from '@/lib/kiosco-error'
 import { CheckCircle, XCircle, AlertTriangle, ScanLine, Dumbbell, DoorOpen, Clock, Keyboard, RefreshCw, WifiOff, ServerCrash } from 'lucide-react'
+import {
+  KIOSK_IDLE_TIMEOUT_MS,
+  KIOSK_SCREENSAVER_VIDEO_PATH,
+  KioskInactivityController,
+  createKioskInactivityController,
+} from '@/lib/kiosco-screensaver'
 import fondoNavidadKiosco from '../../../public/images/kiosk/fondo-navidad-mr-gym.webp'
 
 type KioskState =
@@ -24,7 +30,7 @@ type KioskState =
   | 'ERROR_VERSION_MISMATCH'
   | 'SCREENSAVER'
 
-const IDLE_TIMEOUT_MS = 5 * 60 * 1000 // 5 minutos
+const IDLE_TIMEOUT_MS = KIOSK_IDLE_TIMEOUT_MS // 5 minutos
 const VERSION_CHECK_INTERVAL_MS = 5 * 60 * 1000 // 5 minutos
 const DISPLAY_SECONDS = 5 // Segundos en pantalla antes de regresar a IDLE
 
@@ -137,7 +143,8 @@ function KioscoClientContent({ serverDeploymentId = 'local' }: KioscoClientProps
     const [inputFeedback, setInputFeedback] = useState(false)
     
     const resetTimeoutRef = useRef<NodeJS.Timeout | null>(null)
-    const idleTimerRef = useRef<NodeJS.Timeout | null>(null)
+    const inactivityControllerRef = useRef<KioskInactivityController | null>(null)
+    const screensaverVideoRef = useRef<HTMLVideoElement | null>(null)
     const typingTimeoutRef = useRef<NodeJS.Timeout | null>(null)
     const inputRef = useRef<HTMLInputElement>(null)
     const stateRef = useRef<KioskState>('IDLE')
@@ -166,7 +173,14 @@ function KioscoClientContent({ serverDeploymentId = 'local' }: KioscoClientProps
         return true
     }, [])
 
+    const focusInput = useCallback(() => {
+        if (inputRef.current) {
+            inputRef.current.focus()
+        }
+    }, [])
+
     const returnToIdle = useCallback(() => {
+        stateRef.current = 'IDLE'
         setState('IDLE')
         setResult(null)
         setTimeLeft(0)
@@ -176,10 +190,12 @@ function KioscoClientContent({ serverDeploymentId = 'local' }: KioscoClientProps
     }, [])
 
     const resetIdleTimer = useCallback(() => {
-        if (idleTimerRef.current) clearTimeout(idleTimerRef.current)
-        idleTimerRef.current = setTimeout(() => {
-            setState('SCREENSAVER')
-        }, IDLE_TIMEOUT_MS)
+        inactivityControllerRef.current?.resetTimer()
+    }, [])
+
+    const handleScreensaverVideoError = useCallback(() => {
+        console.warn('[KIOSCO] Error al reproducir el video del salvapantallas; volviendo a pantalla de espera.')
+        inactivityControllerRef.current?.notifyMediaError()
     }, [])
 
     const startCountdown = useCallback(() => {
@@ -299,24 +315,65 @@ function KioscoClientContent({ serverDeploymentId = 'local' }: KioscoClientProps
     }, [startCountdown, selectedMode, triggerControlledVersionReload])
 
     useEffect(() => {
-        resetIdleTimer()
+        const controller = createKioskInactivityController({
+            timeoutMs: IDLE_TIMEOUT_MS,
+            getState: () => stateRef.current,
+            onEnterScreensaver: () => {
+                stateRef.current = 'SCREENSAVER'
+                setState('SCREENSAVER')
+            },
+            onExitScreensaver: () => {
+                stateRef.current = 'IDLE'
+                setState('IDLE')
+            },
+        })
+        inactivityControllerRef.current = controller
+        controller.start()
 
         const handleInteraction = () => {
-            setState(prev => prev === 'SCREENSAVER' ? 'IDLE' : prev)
-            resetIdleTimer()
+            controller.notifyActivity()
+        }
+
+        const handleGlobalKeyDown = () => {
+            controller.notifyActivity()
+            if (inputRef.current && document.activeElement !== inputRef.current) {
+                focusInput()
+            }
         }
 
         window.addEventListener('mousemove', handleInteraction)
-        window.addEventListener('touchstart', handleInteraction)
+        window.addEventListener('touchstart', handleInteraction, { passive: true })
         window.addEventListener('click', handleInteraction)
+        window.addEventListener('keydown', handleGlobalKeyDown, { passive: true })
 
         return () => {
-            if (idleTimerRef.current) clearTimeout(idleTimerRef.current)
+            controller.dispose()
+            if (inactivityControllerRef.current === controller) {
+                inactivityControllerRef.current = null
+            }
             window.removeEventListener('mousemove', handleInteraction)
             window.removeEventListener('touchstart', handleInteraction)
             window.removeEventListener('click', handleInteraction)
+            window.removeEventListener('keydown', handleGlobalKeyDown)
         }
-    }, [resetIdleTimer])
+    }, [focusInput])
+
+    useEffect(() => {
+        if (state !== 'SCREENSAVER') return
+        const video = screensaverVideoRef.current
+        if (!video) return
+
+        video.muted = true
+        const playPromise = video.play()
+        if (playPromise && typeof playPromise.catch === 'function') {
+            playPromise.catch((err: unknown) => {
+                const errorName = err instanceof DOMException ? err.name : ''
+                if (errorName === 'AbortError') return
+                console.warn('[KIOSCO] Reproducción automática del salvapantallas rechazada; volviendo a pantalla de espera:', err)
+                inactivityControllerRef.current?.notifyMediaError()
+            })
+        }
+    }, [state])
 
     // --- MONITOR PASIVO DE VERSIÓN DE DESPLIEGUE Y LIMPIEZA DE SW OBSOLETO ---
     useEffect(() => {
@@ -381,12 +438,6 @@ function KioscoClientContent({ serverDeploymentId = 'local' }: KioscoClientProps
         };
     }, [triggerControlledVersionReload]);
 
-    const focusInput = useCallback(() => {
-        if (inputRef.current) {
-            inputRef.current.focus()
-        }
-    }, [])
-
     useEffect(() => {
         focusInput()
 
@@ -400,9 +451,9 @@ function KioscoClientContent({ serverDeploymentId = 'local' }: KioscoClientProps
     }, [focusInput])
 
     const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-        // Despertar de protector de pantalla o errores recuperables ante cualquier tecla
-        setState(prev => (prev === 'SCREENSAVER' || prev === 'ERROR_CONNECTION' || prev === 'ERROR_SERVER') ? 'IDLE' : prev)
-        resetIdleTimer()
+        // Despertar de protector de pantalla o errores recuperables ante cualquier tecla sin bloquear el escáner QR
+        inactivityControllerRef.current?.notifyActivity()
+        setState(prev => (prev === 'ERROR_CONNECTION' || prev === 'ERROR_SERVER') ? 'IDLE' : prev)
 
         // Feedback de tecla recibida
         if (!feedbackRef.current) {
@@ -450,25 +501,7 @@ function KioscoClientContent({ serverDeploymentId = 'local' }: KioscoClientProps
 
     const renderContent = () => {
         if (state === 'SCREENSAVER') {
-            return (
-                <div className="absolute inset-0 bg-black flex flex-col items-center justify-center overflow-hidden z-50 animate-in fade-in duration-1000">
-                    <style dangerouslySetInnerHTML={{__html: `
-                        @keyframes slowFloat {
-                            0%, 100% { transform: translateY(0) rotate(-10deg); }
-                            50% { transform: translateY(-40px) rotate(10deg); }
-                        }
-                    `}} />
-                    <div style={{ animation: 'slowFloat 8s ease-in-out infinite' }} className="flex flex-col items-center">
-                        <Dumbbell size={380} strokeWidth={1} className="text-primary opacity-30 mb-16" />
-                        <h2 className="text-4xl text-white/30 font-light tracking-[0.4em] uppercase text-center mb-6">
-                            Mr. Gym
-                        </h2>
-                        <div className="bg-primary/20 text-primary px-8 py-3 rounded-full border border-primary/30">
-                            <p className="text-xl tracking-widest font-bold uppercase">Escanea para continuar</p>
-                        </div>
-                    </div>
-                </div>
-            )
+            return null
         }
 
         if (state === 'LOADING') {
@@ -726,6 +759,28 @@ function KioscoClientContent({ serverDeploymentId = 'local' }: KioscoClientProps
                 </div>
             )}
 
+            {/* Protector de pantalla autónomo con video MP4 oficial */}
+            {state === 'SCREENSAVER' && (
+                <div
+                    data-testid="kiosco-screensaver-overlay"
+                    className="fixed inset-0 z-50 bg-black flex items-center justify-center overflow-hidden animate-in fade-in duration-700"
+                >
+                    <video
+                        ref={screensaverVideoRef}
+                        src={KIOSK_SCREENSAVER_VIDEO_PATH}
+                        autoPlay
+                        muted
+                        loop
+                        playsInline
+                        preload="auto"
+                        tabIndex={-1}
+                        aria-hidden="true"
+                        onError={handleScreensaverVideoError}
+                        className="w-full h-full object-cover object-center pointer-events-none select-none"
+                    />
+                </div>
+            )}
+
             {/* Contenido principal en capa superior */}
             <div className="relative z-10 w-full flex flex-col items-center justify-center">
                 
@@ -746,9 +801,11 @@ function KioscoClientContent({ serverDeploymentId = 'local' }: KioscoClientProps
 
                 {renderContent()}
                 
-                <div className="fixed bottom-4 right-4 text-white/10 text-[10px] z-50 font-mono">
-                    Modo Kiosco Activo | V1.4 ({shortBuildTag})
-                </div>
+                {state !== 'SCREENSAVER' && (
+                    <div className="fixed bottom-4 right-4 text-white/10 text-[10px] z-50 font-mono">
+                        Modo Kiosco Activo | V1.4 ({shortBuildTag})
+                    </div>
+                )}
 
                 {/* Input oculto para escaneo por hardware */}
                 <input 
