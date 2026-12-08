@@ -113,19 +113,25 @@ const safeFormatDate = (dateVal: string | Date) => {
     return format(d, 'dd/MM/yyyy');
 }
 
-export default function SocioDetailClient({ socio, permissions = [], isAdmin = false }: { socio: any, permissions?: string[], isAdmin?: boolean }) {
+export default function SocioDetailClient({ socio, permissions = [], isAdmin = false, userRole = null }: { socio: any, permissions?: string[], isAdmin?: boolean, userRole?: string | null }) {
     const router = useRouter()
     const searchParams = useSearchParams()
     const [showModal, setShowModal] = useState(false)
     const [editingSub, setEditingSub] = useState<any>(null)
     const [activeTab, setActiveTab] = useState<'general' | 'medidas' | 'carnet' | 'asistencias' | 'planificacion'>('general')
 
+    const canAccessPlanificacion =
+        String(userRole || '').toUpperCase() !== 'SOCIO' &&
+        (isAdmin || permissions.includes('PLANES_PERSONALIZADOS_GESTIONAR'))
+
     useEffect(() => {
         const tabParam = searchParams.get('tab')
-        if (tabParam === 'planificacion' || tabParam === 'medidas' || tabParam === 'carnet' || tabParam === 'asistencias') {
+        if (tabParam === 'medidas' || tabParam === 'carnet' || tabParam === 'asistencias') {
             setActiveTab(tabParam)
+        } else if (tabParam === 'planificacion' && canAccessPlanificacion) {
+            setActiveTab('planificacion')
         }
-    }, [searchParams])
+    }, [searchParams, canAccessPlanificacion])
 
     const [asistenciasData, setAsistenciasData] = useState<any>(null)
     const [loadingAsistencias, setLoadingAsistencias] = useState(false)
@@ -1093,11 +1099,12 @@ export default function SocioDetailClient({ socio, permissions = [], isAdmin = f
                     />
                 )}
 
-                {activeTab === 'planificacion' && (
+                {activeTab === 'planificacion' && canAccessPlanificacion && (
                     <PlanificacionTab
                         socio={socio}
                         permissions={permissions}
                         isAdmin={isAdmin}
+                        userRole={userRole}
                         onSwitchTab={(tab) => setActiveTab(tab as any)}
                     />
                 )}

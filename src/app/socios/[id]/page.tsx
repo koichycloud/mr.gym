@@ -17,12 +17,13 @@ export default async function SocioDetailPage({ params }: { params: { id: string
         notFound()
     }
 
-    const isAdmin = session?.user?.role === 'ADMIN' || session?.user?.role === 'SUPERADMIN'
+    const userRole = session?.user?.role || null
+    const isAdmin = userRole === 'ADMIN' || userRole === 'SUPERADMIN'
     const permissions = (session?.user?.permissions as string[]) || []
 
     return (
         <Suspense fallback={<div className="p-8 text-center"><span className="loading loading-spinner loading-lg text-primary"></span></div>}>
-            <SocioDetailClient socio={socio} permissions={permissions} isAdmin={isAdmin} />
+            <SocioDetailClient socio={socio} permissions={permissions} isAdmin={isAdmin} userRole={userRole} />
         </Suspense>
     )
 }

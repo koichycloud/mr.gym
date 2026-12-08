@@ -540,12 +540,14 @@ export default function IAObservabilityClient({ initialMetrics, initialHistory }
         )}
       </div>
 
-      {/* Modal de Detalle de Generación Reutilizado */}
+      {/* Modal de Detalle de Generación Reutilizado (vista profesional de auditoría solo lectura) */}
       {selectedGeneracion && (
         <ProposalViewerModal
           generacion={selectedGeneracion}
           onClose={() => setSelectedGeneracion(null)}
           canManage={false}
+          viewerRole="trainer"
+          socioInfo={selectedGeneracion?.perfilPlanificacion?.socio || null}
         />
       )}
     </div>

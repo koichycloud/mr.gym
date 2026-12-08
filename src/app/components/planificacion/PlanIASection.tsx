@@ -34,6 +34,10 @@ import {
 } from "@/app/actions/planes-ia";
 import { obtenerHistorialOperativoPlan } from "@/app/actions/planes-operaciones";
 
+import {
+  canManagePlanning,
+  resolveProposalViewerRole,
+} from "@/lib/proposal-presenter";
 import ProposalViewerModal from "./ProposalViewerModal";
 import ApprovalModal from "./ApprovalModal";
 import RejectModal from "./RejectModal";
@@ -44,17 +48,37 @@ interface Props {
     id: string;
     nombres: string | null;
     apellidos: string | null;
+    codigo?: string | null;
   };
   perfilActivo: any | null;
   canManage?: boolean;
+  userRole?: string | null;
+  permissions?: string[] | null;
+  isAdmin?: boolean;
 }
 
 export default function PlanIASection({
   socio,
   perfilActivo,
-  canManage = true,
+  canManage = false,
+  userRole = null,
+  permissions = null,
+  isAdmin = false,
 }: Props) {
   const [isPending, startTransition] = useTransition();
+
+  const isSocioExplicit = String(userRole || "").toUpperCase() === "SOCIO";
+  const effectiveCanManage = isSocioExplicit
+    ? false
+    : canManagePlanning({ userRole, permissions, isAdmin }) ||
+      (canManage && userRole === null && permissions === null);
+
+  const viewerRole = resolveProposalViewerRole({
+    userRole,
+    permissions,
+    isAdmin,
+    isAuthorizedStaff: effectiveCanManage,
+  });
 
   // Estados de datos
   const [generaciones, setGeneraciones] = useState<any[]>([]);
@@ -72,6 +96,9 @@ export default function PlanIASection({
 
   // Estados de modales
   const [selectedGeneracion, setSelectedGeneracion] = useState<any | null>(null);
+  const [selectedInitialTab, setSelectedInitialTab] = useState<
+    "entrenamiento" | "alimentacion" | "seguridad"
+  >("entrenamiento");
   const [generacionToApprove, setGeneracionToApprove] = useState<any | null>(null);
   const [generacionToReject, setGeneracionToReject] = useState<any | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
@@ -262,43 +289,72 @@ export default function PlanIASection({
 
   // Abrir visor de plan materializado desde PlanesActivosSection
   const handleViewMaterializedPlan = (plan: any, tipo: "entrenamiento" | "alimentacion") => {
-    // Reconstruir un objeto de vista compatible con ProposalViewerModal
+    const activeEnt =
+      tipo === "entrenamiento" ? plan : planesActivos?.planEntrenamiento || null;
+    const activeAli =
+      tipo === "alimentacion" ? plan : planesActivos?.planAlimentacion || null;
+
     const syntheticGen = {
       id: plan.generacionIAId || plan.id,
       numeroGeneracion: plan.version,
       estado: plan.estado || "APROBADO",
+      activo: plan.activo !== false,
+      nivelActual: activeEnt?.nivelActual ?? plan.nivelActual ?? 1,
       modeloUtilizado: "Plan Materializado",
       requiresHumanReview: false,
       createdAt: plan.fechaInicio || plan.createdAt,
+      perfilPlanificacion: perfilActivo || undefined,
       rawOutput: {
         metadataGeneracion: {
-          resumenEstrategia: plan.descripcion || "Plan personalizado materializado.",
-          nivelInicialRecomendado: plan.nivelActual || 1,
-          justificacionNivelInicial: "Aprobado por el entrenador.",
+          resumenEstrategia:
+            activeEnt?.descripcion || activeAli?.descripcion || plan.descripcion || "Plan personalizado vigente.",
+          nivelInicialRecomendado: activeEnt?.nivelActual || plan.nivelActual || 1,
+          justificacionNivelInicial:
+            viewerRole === "trainer" ? "Plan aprobado y materializado." : undefined,
           versionSchema: "2.0",
         },
-        planEntrenamiento:
-          tipo === "entrenamiento"
-            ? plan.contenido
-            : {
-                titulo: plan.titulo,
-                descripcionGeneral: plan.descripcion,
-                splitSugerido: plan.splitSugerido,
-                frecuenciaSemanal: plan.frecuenciaSemanal,
-                niveles: [],
-              },
-        planAlimentacion:
-          tipo === "alimentacion"
-            ? plan.contenido
-            : {
-                titulo: plan.titulo,
-                descripcionGeneral: plan.descripcion,
-                lineamientosGenerales: plan.lineamientosGenerales || [],
-                recomendacionHidratacion: plan.recomendacionHidratacion,
-                recetas: plan.contenido?.recetas || [],
-              },
+        planEntrenamiento: activeEnt
+          ? {
+              ...(activeEnt.contenido || {}),
+              titulo: activeEnt.titulo || activeEnt.contenido?.titulo,
+              descripcionGeneral:
+                activeEnt.descripcion || activeEnt.contenido?.descripcionGeneral,
+              splitSugerido: activeEnt.splitSugerido || activeEnt.contenido?.splitSugerido,
+              frecuenciaSemanal:
+                activeEnt.frecuenciaSemanal || activeEnt.contenido?.frecuenciaSemanal,
+            }
+          : {
+              titulo: plan.titulo,
+              descripcionGeneral: plan.descripcion,
+              niveles: [],
+            },
+        planAlimentacion: activeAli
+          ? {
+              ...(activeAli.contenido || {}),
+              titulo: activeAli.titulo || activeAli.contenido?.titulo,
+              descripcionGeneral:
+                activeAli.descripcion || activeAli.contenido?.descripcionGeneral,
+              lineamientosGenerales:
+                activeAli.lineamientosGenerales ||
+                activeAli.contenido?.lineamientosGenerales ||
+                [],
+              recomendacionHidratacion:
+                activeAli.recomendacionHidratacion ||
+                activeAli.contenido?.recomendacionHidratacion,
+              recetas:
+                activeAli.contenido?.recetas ||
+                activeAli.contenido?.recetasSugeridas ||
+                [],
+            }
+          : {
+              titulo: plan.titulo,
+              descripcionGeneral: plan.descripcion,
+              lineamientosGenerales: [],
+              recetas: [],
+            },
       },
     };
+    setSelectedInitialTab(tipo);
     setSelectedGeneracion(syntheticGen);
   };
 
@@ -355,11 +411,12 @@ export default function PlanIASection({
           )}
         </div>
 
-        {canManage && (
+        {effectiveCanManage && viewerRole === "trainer" && (
           <button
+            type="button"
             onClick={handleGenerate}
             disabled={generating || !perfilActivo}
-            className="btn btn-primary btn-md gap-2 font-black shadow-lg shadow-primary/25 shrink-0 w-full sm:w-auto"
+            className="btn btn-primary btn-md min-h-[44px] gap-2 font-black shadow-lg shadow-primary/25 shrink-0 w-full sm:w-auto"
           >
             {generating ? (
               <>
@@ -420,23 +477,27 @@ export default function PlanIASection({
         timelineEvents={timelineEvents}
         onViewPlan={handleViewMaterializedPlan}
         onRefresh={loadData}
+        canManage={effectiveCanManage}
+        viewerRole={viewerRole}
       />
 
-      {/* 3. HISTORIAL DE GENERACIONES IA */}
-      <div className="bg-base-100 border border-base-200 rounded-3xl p-5 sm:p-6 shadow-sm space-y-4">
-        <div className="flex items-center justify-between">
-          <div>
-            <h4 className="text-base font-black flex items-center gap-2">
-              <History className="w-5 h-5 text-primary" />
+      {/* 3. HISTORIAL DE GENERACIONES IA (Solo entrenador / personal autorizado) */}
+      {viewerRole === "trainer" && (
+      <div className="bg-base-100 border border-base-200 rounded-3xl p-4 sm:p-6 shadow-sm space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <h4 className="text-base font-black flex items-center gap-2 break-words">
+              <History className="w-5 h-5 text-primary shrink-0" />
               Historial de Propuestas IA
             </h4>
-            <p className="text-xs opacity-70">
+            <p className="text-xs opacity-70 break-words">
               Registro inmutable de todas las propuestas generadas por el motor para este socio.
             </p>
           </div>
           <button
+            type="button"
             onClick={loadData}
-            className="btn btn-ghost btn-circle btn-xs"
+            className="btn btn-ghost btn-circle btn-sm min-h-[40px] min-w-[40px] shrink-0"
             title="Refrescar lista"
           >
             <RefreshCw className="w-4 h-4" />
@@ -453,64 +514,123 @@ export default function PlanIASection({
             No se han generado propuestas IA todavía para este socio.
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="table table-sm w-full text-xs">
-              <thead>
-                <tr className="bg-base-200/50 text-base-content/70">
-                  <th># Gen</th>
-                  <th>Estado</th>
-                  <th>Fecha</th>
-                  <th>Modelo</th>
-                  <th>Seguridad / Salud</th>
-                  <th className="text-right">Acciones</th>
-                </tr>
-              </thead>
-              <tbody>
-                {generaciones.map((gen) => {
-                  const requiresRev = gen.requiresHumanReview;
-                  const banderas = gen.banderasAdvertencia || [];
-                  return (
-                    <tr key={gen.id} className="hover:bg-base-200/30 transition-colors">
-                      <td className="font-bold text-primary">#{gen.numeroGeneracion}</td>
-                      <td>{getStatusBadge(gen.estado)}</td>
-                      <td className="text-base-content/80">
+          <>
+            {/* Vista móvil (< md): tarjetas adaptables sin desbordamiento */}
+            <div className="space-y-2.5 md:hidden">
+              {generaciones.map((gen) => {
+                const requiresRev = gen.requiresHumanReview;
+                const banderas = gen.banderasAdvertencia || [];
+                return (
+                  <div
+                    key={gen.id}
+                    className="rounded-2xl border border-base-200 bg-base-200/30 p-3.5 space-y-2.5 text-xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-black text-primary">#{gen.numeroGeneracion}</span>
+                        {getStatusBadge(gen.estado)}
+                      </div>
+                      <span className="text-[11px] text-base-content/70">
                         {gen.createdAt
                           ? format(new Date(gen.createdAt), "dd/MM/yyyy HH:mm")
                           : "N/A"}
-                      </td>
-                      <td className="text-base-content/70">{gen.modeloUtilizado || "IA Mock"}</td>
-                      <td>
-                        {requiresRev ? (
-                          <div className="flex items-center gap-1.5 text-error font-bold">
-                            <ShieldAlert className="w-4 h-4 shrink-0" />
-                            <span>Revisión Requerida ({banderas.length} banderas)</span>
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-base-content/75">
+                      Modelo: <strong>{gen.modeloUtilizado || "IA Engine"}</strong>
+                    </div>
+                    {requiresRev ? (
+                      <div className="flex items-center gap-1.5 text-error font-bold text-[11px]">
+                        <ShieldAlert className="w-4 h-4 shrink-0" />
+                        <span>Revisión Requerida ({banderas.length} banderas)</span>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-1 text-success text-[11px] font-semibold">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>Sin banderas críticas</span>
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedInitialTab("entrenamiento");
+                        setSelectedGeneracion(gen);
+                      }}
+                      className="btn btn-primary btn-outline btn-xs min-h-[40px] w-full gap-1.5 font-bold"
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                      Ver Propuesta
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Vista escritorio (>= md) */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="table table-sm w-full text-xs">
+                <thead>
+                  <tr className="bg-base-200/50 text-base-content/70">
+                    <th># Gen</th>
+                    <th>Estado</th>
+                    <th>Fecha</th>
+                    <th>Modelo</th>
+                    <th>Seguridad / Salud</th>
+                    <th className="text-right">Acciones</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {generaciones.map((gen) => {
+                    const requiresRev = gen.requiresHumanReview;
+                    const banderas = gen.banderasAdvertencia || [];
+                    return (
+                      <tr key={gen.id} className="hover:bg-base-200/30 transition-colors">
+                        <td className="font-bold text-primary">#{gen.numeroGeneracion}</td>
+                        <td>{getStatusBadge(gen.estado)}</td>
+                        <td className="text-base-content/80">
+                          {gen.createdAt
+                            ? format(new Date(gen.createdAt), "dd/MM/yyyy HH:mm")
+                            : "N/A"}
+                        </td>
+                        <td className="text-base-content/70">{gen.modeloUtilizado || "IA Mock"}</td>
+                        <td>
+                          {requiresRev ? (
+                            <div className="flex items-center gap-1.5 text-error font-bold">
+                              <ShieldAlert className="w-4 h-4 shrink-0" />
+                              <span>Revisión Requerida ({banderas.length} banderas)</span>
+                            </div>
+                          ) : (
+                            <div className="flex items-center gap-1 text-success">
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <span>Seguro</span>
+                            </div>
+                          )}
+                        </td>
+                        <td className="text-right">
+                          <div className="flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedInitialTab("entrenamiento");
+                                setSelectedGeneracion(gen);
+                              }}
+                              className="btn btn-primary btn-outline btn-xs gap-1 font-bold"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              Ver Propuesta
+                            </button>
                           </div>
-                        ) : (
-                          <div className="flex items-center gap-1 text-success">
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            <span>Seguro</span>
-                          </div>
-                        )}
-                      </td>
-                      <td className="text-right">
-                        <div className="flex items-center justify-end gap-1.5">
-                          <button
-                            onClick={() => setSelectedGeneracion(gen)}
-                            className="btn btn-primary btn-outline btn-xs gap-1 font-bold"
-                          >
-                            <Eye className="w-3.5 h-3.5" />
-                            Ver Propuesta
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </div>
+      )}
 
       {/* MODAL 1: VISOR DE PROPUESTA COMPLETA */}
       {selectedGeneracion && (
@@ -520,7 +640,13 @@ export default function PlanIASection({
           onApprove={(gen) => handleOpenApprove(gen)}
           onReject={(gen) => handleOpenReject(gen)}
           onArchive={(id) => handleArchive(id)}
-          canManage={canManage}
+          canManage={effectiveCanManage}
+          viewerRole={viewerRole}
+          userRole={userRole}
+          permissions={permissions}
+          isAdmin={isAdmin}
+          socioInfo={socio}
+          initialTab={selectedInitialTab}
         />
       )}
 
