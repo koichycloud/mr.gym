@@ -34,11 +34,11 @@ export class ParallelAIRateLimiter {
     this.options = options;
   }
 
-  private resolveLimits(): { maxRpm: number; maxConcurrentGenerations: number } {
+  private resolveLimits(requestedCallCount = 2): { maxRpm: number; maxConcurrentGenerations: number } {
     const cfgMaxRpm = this.options.maxRpm ?? getAIConfig().maxRequestsPerMinutePerSocio;
     const maxRpm = Math.max(2, cfgMaxRpm);
-    // Cada generación paralela lanza 2 llamadas simultáneas: acotar generaciones concurrentes
-    const defaultMaxConcurrent = Math.max(1, Math.floor(maxRpm / 2));
+    // Acotar generaciones concurrentes de acuerdo al costo real de llamadas por generación lógica (sin subir AI_MAX_RPM)
+    const defaultMaxConcurrent = Math.max(1, Math.floor(maxRpm / Math.max(2, requestedCallCount)));
     const maxConcurrentGenerations = Math.max(
       1,
       this.options.maxConcurrentGenerations ?? defaultMaxConcurrent
@@ -79,7 +79,7 @@ export class ParallelAIRateLimiter {
   }): RateLimitReservationResult {
     const now = params.now ?? Date.now();
     const callCount = Math.max(1, params.callCount ?? 2);
-    const { maxRpm, maxConcurrentGenerations } = this.resolveLimits();
+    const { maxRpm, maxConcurrentGenerations } = this.resolveLimits(callCount);
 
     if (this.isBypassedForAutomatedTests()) {
       this.activeGenerationKeys.add(params.generationKey);

@@ -15,6 +15,15 @@ import {
   KioskInactivityController,
   createKioskInactivityController,
 } from '@/lib/kiosco-screensaver'
+import {
+  KioskActionMode,
+  createInitialKioskActionState,
+  selectKioskActionMode,
+  beginKioskActionProcessing,
+  finishKioskActionSuccess,
+  resetKioskActionToIdle,
+  resolveKioskActionError,
+} from '@/lib/kiosco-action-mode'
 import fondoNavidadKiosco from '../../../public/images/kiosk/fondo-navidad-mr-gym.webp'
 
 type KioskState =
@@ -136,7 +145,8 @@ function KioscoClientContent({ serverDeploymentId = 'local' }: KioscoClientProps
     const [state, setState] = useState<KioskState>('IDLE')
     const [result, setResult] = useState<AccessResult | null>(null)
     const [timeLeft, setTimeLeft] = useState<number>(0)
-    const [selectedMode, setSelectedMode] = useState<'ENTRADA' | 'SALIDA' | 'AUTO'>('AUTO')
+    const [selectedMode, setSelectedMode] = useState<KioskActionMode>('AUTO')
+    const [isProcessingAction, setIsProcessingAction] = useState<boolean>(false)
     const [attemptedCode, setAttemptedCode] = useState<string>('')
     const [versionReloadPending, setVersionReloadPending] = useState<boolean>(false)
     
@@ -150,6 +160,8 @@ function KioscoClientContent({ serverDeploymentId = 'local' }: KioscoClientProps
     const stateRef = useRef<KioskState>('IDLE')
     
     const isProcessingRef = useRef(false)
+    const selectedModeRef = useRef<KioskActionMode>('AUTO')
+    const actionStateRef = useRef(createInitialKioskActionState())
     const feedbackRef = useRef(false)
     const lastScanDataRef = useRef<{ code: string; time: number } | null>(null)
 
@@ -179,15 +191,23 @@ function KioscoClientContent({ serverDeploymentId = 'local' }: KioscoClientProps
         }
     }, [])
 
+    const applyActionSelectionState = useCallback((nextState: ReturnType<typeof createInitialKioskActionState>) => {
+        actionStateRef.current = nextState
+        selectedModeRef.current = nextState.selectedMode
+        isProcessingRef.current = nextState.isProcessing
+        setSelectedMode(nextState.selectedMode)
+        setIsProcessingAction(nextState.isProcessing)
+    }, [])
+
     const returnToIdle = useCallback(() => {
         stateRef.current = 'IDLE'
         setState('IDLE')
         setResult(null)
         setTimeLeft(0)
-        setSelectedMode('AUTO')
+        applyActionSelectionState(resetKioskActionToIdle())
         setAttemptedCode('')
         if (inputRef.current) inputRef.current.value = ''
-    }, [])
+    }, [applyActionSelectionState])
 
     const resetIdleTimer = useCallback(() => {
         inactivityControllerRef.current?.resetTimer()
@@ -227,15 +247,18 @@ function KioscoClientContent({ serverDeploymentId = 'local' }: KioscoClientProps
             return
         }
 
-        if (isProcessingRef.current) {
+        const began = beginKioskActionProcessing(actionStateRef.current)
+        if (!began || isProcessingRef.current) {
             return
         }
 
-        isProcessingRef.current = true
+        const modeToProcess = began.selectedMode
+        applyActionSelectionState(began)
         lastScanDataRef.current = { code, time: now }
 
         if (resetTimeoutRef.current) clearInterval(resetTimeoutRef.current)
         
+        stateRef.current = 'LOADING'
         setState('LOADING')
         setTimeLeft(0)
         
@@ -246,24 +269,25 @@ function KioscoClientContent({ serverDeploymentId = 'local' }: KioscoClientProps
                 const codeParam = urlObj.searchParams.get('code');
                 if (codeParam) {
                     window.location.href = `/kiosco-personal?code=${encodeURIComponent(codeParam)}&t=${Date.now()}`;
-                    isProcessingRef.current = false;
+                    applyActionSelectionState(finishKioskActionSuccess(actionStateRef.current));
                     return;
                 }
             } catch (err) {
                 console.error("Error al procesar URL del Kiosco de Personal:", err);
             }
             window.location.href = `/kiosco-personal?t=${Date.now()}`;
-            isProcessingRef.current = false;
+            applyActionSelectionState(finishKioskActionSuccess(actionStateRef.current));
             return;
         }
 
         try {
-            const scanResult = await validateKioskAccess(code, selectedMode)
+            const scanResult = await validateKioskAccess(code, modeToProcess)
             if (typeof window !== 'undefined') {
                 clearAutoReloadGuard(window.sessionStorage)
             }
             
             if (scanResult.success && scanResult.message === 'PERSONAL_REDIRECT') {
+                applyActionSelectionState(finishKioskActionSuccess(actionStateRef.current));
                 window.location.href = `/kiosco-personal?code=${encodeURIComponent(code)}&t=${Date.now()}`;
                 return;
             }
@@ -271,22 +295,29 @@ function KioscoClientContent({ serverDeploymentId = 'local' }: KioscoClientProps
             setResult(scanResult)
 
             if (scanResult.success) {
+                applyActionSelectionState(finishKioskActionSuccess(actionStateRef.current))
                 if (scanResult.tipoAcceso === 'SALIDA') {
                     setState('SUCCESS_EXIT')
                 } else {
                     setState('SUCCESS')
                 }
-            } else if (scanResult.reason === 'PASSBACK') {
-                setState('ERROR_PASSBACK')
-            } else if (scanResult.reason === 'EXPIRED') {
-                setState('ERROR_EXPIRED')
             } else {
-                setState('ERROR_NOT_FOUND')
+                // Ante cualquier error lógico, retirar inmediatamente el modo seleccionado y conservar el mensaje de error
+                applyActionSelectionState(resolveKioskActionError())
+                if (scanResult.reason === 'PASSBACK') {
+                    setState('ERROR_PASSBACK')
+                } else if (scanResult.reason === 'EXPIRED') {
+                    setState('ERROR_EXPIRED')
+                } else {
+                    setState('ERROR_NOT_FOUND')
+                }
             }
 
             startCountdown()
 
         } catch (error) {
+            // Ante error de red, servidor o versión, retirar selección y conservar mensaje de error
+            applyActionSelectionState(resolveKioskActionError())
             const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true
             const classified = classifyKioskCommunicationError(error, isOnline)
 
@@ -311,8 +342,10 @@ function KioscoClientContent({ serverDeploymentId = 'local' }: KioscoClientProps
             }
         } finally {
             isProcessingRef.current = false
+            actionStateRef.current = { ...actionStateRef.current, isProcessing: false }
+            setIsProcessingAction(false)
         }
-    }, [startCountdown, selectedMode, triggerControlledVersionReload])
+    }, [startCountdown, applyActionSelectionState, triggerControlledVersionReload])
 
     useEffect(() => {
         const controller = createKioskInactivityController({
@@ -450,6 +483,27 @@ function KioscoClientContent({ serverDeploymentId = 'local' }: KioscoClientProps
         }
     }, [focusInput])
 
+    const handleModePointerDown = useCallback(
+        (mode: 'ENTRADA' | 'SALIDA', e: React.PointerEvent<HTMLButtonElement>) => {
+            e.stopPropagation()
+            if (isProcessingRef.current || stateRef.current === 'LOADING') return
+            applyActionSelectionState(selectKioskActionMode(actionStateRef.current, mode))
+            inactivityControllerRef.current?.notifyActivity()
+        },
+        [applyActionSelectionState]
+    )
+
+    const handleModeClick = useCallback(
+        (mode: 'ENTRADA' | 'SALIDA', e: React.MouseEvent<HTMLButtonElement>) => {
+            e.stopPropagation()
+            if (isProcessingRef.current || stateRef.current === 'LOADING') return
+            applyActionSelectionState(selectKioskActionMode(actionStateRef.current, mode))
+            inactivityControllerRef.current?.notifyActivity()
+            focusInput()
+        },
+        [applyActionSelectionState, focusInput]
+    )
+
     const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
         // Despertar de protector de pantalla o errores recuperables ante cualquier tecla sin bloquear el escáner QR
         inactivityControllerRef.current?.notifyActivity()
@@ -505,10 +559,28 @@ function KioscoClientContent({ serverDeploymentId = 'local' }: KioscoClientProps
         }
 
         if (state === 'LOADING') {
+            const activeModeLabel =
+                selectedMode === 'SALIDA'
+                    ? 'SALIDA'
+                    : selectedMode === 'ENTRADA'
+                      ? 'ENTRADA'
+                      : null
             return (
                 <div className="flex flex-col items-center justify-center animate-pulse text-base-content">
                     <Dumbbell size={180} className="mb-8 animate-spin" style={{ animationDuration: '3s' }} />
                     <h1 className="text-6xl font-black tracking-tight">Procesando...</h1>
+                    {activeModeLabel && (
+                        <div
+                            data-testid="kiosco-processing-mode-badge"
+                            className={`mt-6 px-10 py-3 rounded-full border-4 text-3xl font-black tracking-widest uppercase shadow-lg ${
+                                activeModeLabel === 'SALIDA'
+                                    ? 'bg-blue-600 border-blue-200 text-white shadow-[0_0_28px_rgba(59,130,246,0.85)]'
+                                    : 'bg-green-600 border-green-200 text-white shadow-[0_0_28px_rgba(34,197,94,0.85)]'
+                            }`}
+                        >
+                            {activeModeLabel}
+                        </div>
+                    )}
                 </div>
             )
         }
@@ -689,18 +761,56 @@ function KioscoClientContent({ serverDeploymentId = 'local' }: KioscoClientProps
                 </div>
                 
                 <div className="flex flex-col sm:flex-row items-center justify-center sm:justify-between gap-6 sm:gap-8 w-full my-auto py-4">
-                    <button 
-                        onClick={(e) => { e.stopPropagation(); setSelectedMode('ENTRADA'); resetIdleTimer(); }}
-                        className={`w-full sm:w-[270px] md:w-[310px] lg:w-[370px] xl:w-[430px] px-6 py-7 md:py-10 lg:py-12 rounded-[2.25rem] lg:rounded-[3.25rem] border-[6px] lg:border-8 backdrop-blur-md flex items-center justify-center transition-all duration-200 cursor-pointer pointer-events-auto shadow-[0_16px_48px_rgba(0,0,0,0.7)] ${selectedMode === 'ENTRADA' || selectedMode === 'AUTO' ? 'bg-zinc-950/80 border-green-400 shadow-[0_0_28px_rgba(34,197,94,0.55)]' : 'bg-zinc-950/65 border-green-900/60 opacity-85 hover:opacity-100'}`}
+                    <button
+                        type="button"
+                        data-testid="kiosco-btn-entrada"
+                        data-selected={selectedMode === 'ENTRADA' || selectedMode === 'AUTO'}
+                        aria-pressed={selectedMode === 'ENTRADA' || selectedMode === 'AUTO'}
+                        disabled={isProcessingAction}
+                        onPointerDown={(e) => handleModePointerDown('ENTRADA', e)}
+                        onClick={(e) => handleModeClick('ENTRADA', e)}
+                        className={`w-full sm:w-[270px] md:w-[310px] lg:w-[370px] xl:w-[430px] px-6 py-7 md:py-10 lg:py-12 rounded-[2.25rem] lg:rounded-[3.25rem] border-[6px] lg:border-8 backdrop-blur-md flex items-center justify-center transition-none touch-manipulation cursor-pointer pointer-events-auto shadow-[0_16px_48px_rgba(0,0,0,0.7)] disabled:opacity-70 disabled:cursor-wait ${
+                            selectedMode === 'ENTRADA'
+                                ? 'bg-green-600/95 border-green-200 shadow-[0_0_36px_rgba(34,197,94,0.85)] ring-4 ring-green-300/60 scale-[1.02]'
+                                : selectedMode === 'AUTO'
+                                  ? 'bg-zinc-950/80 border-green-400 shadow-[0_0_28px_rgba(34,197,94,0.55)]'
+                                  : 'bg-zinc-950/65 border-green-900/60 opacity-80 hover:opacity-100'
+                        }`}
                     >
-                        <h2 className={`text-4xl md:text-5xl xl:text-6xl font-black tracking-wider drop-shadow-md ${selectedMode === 'ENTRADA' || selectedMode === 'AUTO' ? 'text-green-400' : 'text-green-600/80'}`}>ENTRADA</h2>
+                        <h2
+                            className={`text-4xl md:text-5xl xl:text-6xl font-black tracking-wider drop-shadow-md ${
+                                selectedMode === 'ENTRADA'
+                                    ? 'text-white'
+                                    : selectedMode === 'AUTO'
+                                      ? 'text-green-400'
+                                      : 'text-green-600/80'
+                            }`}
+                        >
+                            ENTRADA
+                        </h2>
                     </button>
                     
-                    <button 
-                        onClick={(e) => { e.stopPropagation(); setSelectedMode('SALIDA'); resetIdleTimer(); }}
-                        className={`w-full sm:w-[270px] md:w-[310px] lg:w-[370px] xl:w-[430px] px-6 py-7 md:py-10 lg:py-12 rounded-[2.25rem] lg:rounded-[3.25rem] border-[6px] lg:border-8 backdrop-blur-md flex items-center justify-center transition-all duration-200 cursor-pointer pointer-events-auto shadow-[0_16px_48px_rgba(0,0,0,0.7)] ${selectedMode === 'SALIDA' ? 'bg-zinc-950/80 border-blue-400 shadow-[0_0_28px_rgba(59,130,246,0.55)]' : 'bg-zinc-950/65 border-blue-900/60 opacity-85 hover:opacity-100'}`}
+                    <button
+                        type="button"
+                        data-testid="kiosco-btn-salida"
+                        data-selected={selectedMode === 'SALIDA'}
+                        aria-pressed={selectedMode === 'SALIDA'}
+                        disabled={isProcessingAction}
+                        onPointerDown={(e) => handleModePointerDown('SALIDA', e)}
+                        onClick={(e) => handleModeClick('SALIDA', e)}
+                        className={`w-full sm:w-[270px] md:w-[310px] lg:w-[370px] xl:w-[430px] px-6 py-7 md:py-10 lg:py-12 rounded-[2.25rem] lg:rounded-[3.25rem] border-[6px] lg:border-8 backdrop-blur-md flex items-center justify-center transition-none touch-manipulation cursor-pointer pointer-events-auto shadow-[0_16px_48px_rgba(0,0,0,0.7)] disabled:opacity-70 disabled:cursor-wait ${
+                            selectedMode === 'SALIDA'
+                                ? 'bg-blue-600/95 border-blue-200 shadow-[0_0_36px_rgba(59,130,246,0.85)] ring-4 ring-blue-300/70 opacity-100 scale-[1.02]'
+                                : 'bg-zinc-950/65 border-blue-900/60 opacity-85 hover:opacity-100'
+                        }`}
                     >
-                        <h2 className={`text-4xl md:text-5xl xl:text-6xl font-black tracking-wider drop-shadow-md ${selectedMode === 'SALIDA' ? 'text-blue-400' : 'text-blue-500/80'}`}>SALIDA</h2>
+                        <h2
+                            className={`text-4xl md:text-5xl xl:text-6xl font-black tracking-wider drop-shadow-md ${
+                                selectedMode === 'SALIDA' ? 'text-white' : 'text-blue-400/90'
+                            }`}
+                        >
+                            SALIDA
+                        </h2>
                     </button>
                 </div>
 

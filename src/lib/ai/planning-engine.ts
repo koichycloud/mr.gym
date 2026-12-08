@@ -6,6 +6,9 @@ import { buildPlanningPrompt, buildSplitPlanningPrompts } from "./prompt-builder
 import {
   parseAndValidateAIOutput,
   parseAndValidateTrainingAIOutput,
+  parseAndValidateTrainingBlockPrimaryOutput,
+  parseAndValidateTrainingBlockContinuationOutput,
+  unifyTrainingBlocksAIOutput,
   parseAndValidateNutritionAIOutput,
   unifyAndValidateSplitAIOutput,
 } from "./parser";
@@ -18,11 +21,13 @@ import {
   AIPlanningProvider,
   AIProviderResponse,
   AIProviderMetrics,
-  AIPartKind,
+  AISegmentKind,
 } from "./types";
 import {
   PlanningAIOutput,
   TrainingAIOutput,
+  TrainingBlockPrimaryAIOutput,
+  TrainingBlockContinuationAIOutput,
   NutritionAIOutput,
 } from "../validations";
 
@@ -194,6 +199,8 @@ export async function executePlanningGeneration(
     });
 
     let cachedTrainingData: TrainingAIOutput | undefined;
+    let cachedTrainingBlock1: TrainingBlockPrimaryAIOutput | undefined;
+    let cachedTrainingBlock2: TrainingBlockContinuationAIOutput | undefined;
     let cachedNutritionData: NutritionAIOutput | undefined;
 
     const tProvider = Date.now();
@@ -203,7 +210,23 @@ export async function executePlanningGeneration(
       parallelRes = await provider.generateParallelPlan(sanitizedInput, splitPrompts, {
         correlationId,
         socioId: rawData.socio.id,
-        validatePart: (part: AIPartKind, rawText: string) => {
+        validatePart: (part: AISegmentKind, rawText: string) => {
+          if (part === "training_block_1") {
+            const b1 = parseAndValidateTrainingBlockPrimaryOutput(rawText);
+            if (b1.success && b1.data) {
+              cachedTrainingBlock1 = b1.data;
+              return { valid: true };
+            }
+            return { valid: false, error: b1.error, rawJson: b1.rawJson };
+          }
+          if (part === "training_block_2") {
+            const b2 = parseAndValidateTrainingBlockContinuationOutput(rawText);
+            if (b2.success && b2.data) {
+              cachedTrainingBlock2 = b2.data;
+              return { valid: true };
+            }
+            return { valid: false, error: b2.error, rawJson: b2.rawJson };
+          }
           if (part === "training") {
             const tr = parseAndValidateTrainingAIOutput(rawText);
             if (tr.success && tr.data) {
@@ -211,17 +234,16 @@ export async function executePlanningGeneration(
               return { valid: true };
             }
             return { valid: false, error: tr.error, rawJson: tr.rawJson };
-          } else {
-            const nu = parseAndValidateNutritionAIOutput(rawText);
-            if (nu.success && nu.data) {
-              cachedNutritionData = nu.data;
-              return { valid: true };
-            }
-            return { valid: false, error: nu.error, rawJson: nu.rawJson };
           }
+          const nu = parseAndValidateNutritionAIOutput(rawText);
+          if (nu.success && nu.data) {
+            cachedNutritionData = nu.data;
+            return { valid: true };
+          }
+          return { valid: false, error: nu.error, rawJson: nu.rawJson };
         },
         onPartComplete: (partDiag) => {
-          logStage(correlationId, `part_${partDiag.part}_ready`, partDiag.elapsedMs, {
+          logStage(correlationId, `part_${partDiag.segment || partDiag.part}_ready`, partDiag.elapsedMs, {
             attempts: partDiag.attempts,
             promptTokens: partDiag.promptTokens ?? null,
             completionTokens: partDiag.completionTokens ?? null,
@@ -273,11 +295,17 @@ export async function executePlanningGeneration(
       completionTokens: parallelRes.metrics?.completionTokens ?? null,
     });
 
-    if (
-      !parallelRes.success ||
-      !parallelRes.trainingRawText ||
-      !parallelRes.nutritionRawText
-    ) {
+    const isSegmentedTraining = Boolean(
+      parallelRes.trainingBlock1RawText || parallelRes.trainingBlock2RawText
+    );
+    const hasAllRawParts =
+      parallelRes.success &&
+      Boolean(parallelRes.nutritionRawText) &&
+      (isSegmentedTraining
+        ? Boolean(parallelRes.trainingBlock1RawText && parallelRes.trainingBlock2RawText)
+        : Boolean(parallelRes.trainingRawText));
+
+    if (!hasAllRawParts) {
       const errorMsg =
         parallelRes.error ||
         "Fallo desconocido en la generación paralela con el proveedor IA.";
@@ -313,14 +341,36 @@ export async function executePlanningGeneration(
       };
     }
 
-    // Parseo individual (si el proveedor personalizado no invocó validatePart) + Unificación + Zod integral original
+    // Parseo individual + unificación de bloques (1-3 y 4-6) + Zod integral completo
     const tParse = Date.now();
-    const trParsed = cachedTrainingData
-      ? { success: true as const, data: cachedTrainingData }
-      : parseAndValidateTrainingAIOutput(parallelRes.trainingRawText);
+    let trParsed: { success: boolean; data?: TrainingAIOutput; error?: string };
+
+    if (isSegmentedTraining) {
+      const b1 = cachedTrainingBlock1
+        ? { success: true as const, data: cachedTrainingBlock1 }
+        : parseAndValidateTrainingBlockPrimaryOutput(parallelRes.trainingBlock1RawText!);
+      const b2 = cachedTrainingBlock2
+        ? { success: true as const, data: cachedTrainingBlock2 }
+        : parseAndValidateTrainingBlockContinuationOutput(parallelRes.trainingBlock2RawText!);
+
+      if (!b1.success || !b1.data || !b2.success || !b2.data) {
+        trParsed = {
+          success: false,
+          error:
+            (!b1.success ? b1.error : b2.error) ||
+            "Uno de los bloques de entrenamiento no cumplió con la estructura requerida.",
+        };
+      } else {
+        trParsed = unifyTrainingBlocksAIOutput(b1.data, b2.data);
+      }
+    } else {
+      trParsed = cachedTrainingData
+        ? { success: true as const, data: cachedTrainingData }
+        : parseAndValidateTrainingAIOutput(parallelRes.trainingRawText!);
+    }
     const nuParsed = cachedNutritionData
       ? { success: true as const, data: cachedNutritionData }
-      : parseAndValidateNutritionAIOutput(parallelRes.nutritionRawText);
+      : parseAndValidateNutritionAIOutput(parallelRes.nutritionRawText!);
 
     if (!trParsed.success || !trParsed.data || !nuParsed.success || !nuParsed.data) {
       logStage(correlationId, "zod_parse", Date.now() - tParse, {

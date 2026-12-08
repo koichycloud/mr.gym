@@ -87,15 +87,14 @@ export async function getActiveExerciseCatalog(): Promise<CatalogExerciseItem[]>
  * para su inyección controlada en el prompt de Gemini.
  */
 export function formatCatalogForPrompt(catalog: CatalogExerciseItem[]): string {
-  const lineas = catalog.map((e) => {
-    let base = `[${e.id}] ${e.nombre} | ${e.grupoMuscular} | ${e.nivel} | ${e.equipamientoRequerido}`;
-    if (e.restricciones && e.restricciones.trim().length > 0) {
-      base += ` (Restricción: ${e.restricciones.trim()})`;
-    }
-    return base;
-  });
-
-  return lineas.join("\n");
+  return catalog
+    .map((e) => {
+      const restr = e.restricciones?.trim();
+      return restr
+        ? `${e.id}|${e.nombre}|${e.grupoMuscular}|${e.nivel}|${e.equipamientoRequerido}|R:${restr}`
+        : `${e.id}|${e.nombre}|${e.grupoMuscular}|${e.nivel}|${e.equipamientoRequerido}`;
+    })
+    .join("\n");
 }
 
 /**
