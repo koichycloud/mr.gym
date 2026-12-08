@@ -2,6 +2,8 @@ import { PlanningAIInput, PlanningAIOutput } from "../validations";
 
 export type AIPartKind = "training" | "nutrition";
 
+export type AISegmentKind = "training" | "training_block_1" | "training_block_2" | "nutrition";
+
 export interface AIPartDiagnostics {
   part: AIPartKind;
   success: boolean;
@@ -23,6 +25,8 @@ export interface AIProviderMetrics {
   partes?: {
     training: AIPartDiagnostics;
     nutrition: AIPartDiagnostics;
+    trainingBlock1?: AIPartDiagnostics;
+    trainingBlock2?: AIPartDiagnostics;
   };
 }
 
@@ -51,14 +55,18 @@ export interface AIProviderResponse {
 export interface SplitPlanningPrompts {
   training: { systemPrompt: string; userPrompt: string };
   nutrition: { systemPrompt: string; userPrompt: string };
+  trainingBlocks?: {
+    block1: { systemPrompt: string; userPrompt: string };
+    block2: { systemPrompt: string; userPrompt: string };
+  };
 }
 
 export interface AIParallelGenerationOptions {
   correlationId?: string;
   socioId?: string;
-  onPartComplete?: (part: AIPartDiagnostics) => void;
+  onPartComplete?: (part: AIPartDiagnostics & { segment?: AISegmentKind }) => void;
   validatePart?: (
-    part: AIPartKind,
+    part: AISegmentKind,
     rawText: string
   ) => { valid: boolean; error?: string; rawJson?: any };
 }
@@ -66,11 +74,15 @@ export interface AIParallelGenerationOptions {
 export interface AIParallelProviderResponse {
   success: boolean;
   trainingRawText?: string;
+  trainingBlock1RawText?: string;
+  trainingBlock2RawText?: string;
   nutritionRawText?: string;
   metrics?: AIProviderMetrics;
   partes: {
     training: AIPartDiagnostics;
     nutrition: AIPartDiagnostics;
+    trainingBlock1?: AIPartDiagnostics;
+    trainingBlock2?: AIPartDiagnostics;
   };
   error?: string;
   errorCode?: AIProviderErrorCode | "VALIDATION_ERROR";

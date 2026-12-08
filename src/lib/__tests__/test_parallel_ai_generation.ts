@@ -3,6 +3,7 @@ import prisma from "../prisma";
 import {
   GeminiAIPlanningProvider,
   TRAINING_AI_RESPONSE_SCHEMA,
+  TRAINING_CONTINUATION_AI_RESPONSE_SCHEMA,
   NUTRITION_AI_RESPONSE_SCHEMA,
 } from "../ai/gemini-provider";
 import { MockAIPlanningProvider } from "../ai/mock-provider";
@@ -13,6 +14,9 @@ import {
 import {
   parseAndValidateAIOutput,
   parseAndValidateTrainingAIOutput,
+  parseAndValidateTrainingBlockPrimaryOutput,
+  parseAndValidateTrainingBlockContinuationOutput,
+  unifyTrainingBlocksAIOutput,
   parseAndValidateNutritionAIOutput,
   unifyAndValidateSplitAIOutput,
 } from "../ai/parser";
@@ -153,9 +157,42 @@ async function runParallelSuite() {
     );
     const fullPlan: PlanningAIOutput = parseAndValidateAIOutput(mockFull.rawText!).data!;
 
+    const stripNarrative = (nivel: PlanningAIOutput["planEntrenamiento"]["niveles"][number]) => ({
+      ...nivel,
+      sesiones: nivel.sesiones.map(({ vueltaALaCalma: _vc, ...ses }) => ({
+        ...ses,
+        ejercicios: ses.ejercicios.map(({ instrucciones: _inst, observaciones: _obs, ...ej }) => ej),
+      })),
+    });
+
+    const trainingBlock1Json = JSON.stringify({
+      metadataGeneracion: fullPlan.metadataGeneracion,
+      planEntrenamiento: {
+        ...fullPlan.planEntrenamiento,
+        niveles: fullPlan.planEntrenamiento.niveles.slice(0, 3).map(stripNarrative),
+      },
+      evaluacionSeguridad: {
+        requiresHumanReview: true,
+        banderasAdvertencia: ["Precaución articular en hombro derecho (niveles 1-3)"],
+        observacionesMedicasDeclaradas: "Molestia leve en hombro derecho",
+      },
+    });
+
+    const trainingBlock2Json = JSON.stringify({
+      niveles: fullPlan.planEntrenamiento.niveles.slice(3, 6).map(stripNarrative),
+      evaluacionSeguridad: {
+        requiresHumanReview: true,
+        banderasAdvertencia: ["Control de carga en hombro derecho (niveles 4-6)"],
+        observacionesMedicasDeclaradas: "Molestia leve en hombro derecho",
+      },
+    });
+
     const trainingOnlyJson = JSON.stringify({
       metadataGeneracion: fullPlan.metadataGeneracion,
-      planEntrenamiento: fullPlan.planEntrenamiento,
+      planEntrenamiento: {
+        ...fullPlan.planEntrenamiento,
+        niveles: fullPlan.planEntrenamiento.niveles.map(stripNarrative),
+      },
       evaluacionSeguridad: {
         requiresHumanReview: true,
         banderasAdvertencia: ["Precaución articular en hombro derecho"],
@@ -172,12 +209,36 @@ async function runParallelSuite() {
       },
     });
 
-    // Verificar separación estricta de esquemas OpenAPI y prompts
-    console.log("▶ [VERIFICACIÓN DE ESQUEMAS Y PROMPTS SEPARADOS]");
+    const identifySegment = (schema: any): "block1" | "block2" | "nutrition" => {
+      if (schema === TRAINING_AI_RESPONSE_SCHEMA) return "block1";
+      if (schema === TRAINING_CONTINUATION_AI_RESPONSE_SCHEMA) return "block2";
+      return "nutrition";
+    };
+
+    // Verificar separación estricta, compacidad y conservación de requisitos en esquemas OpenAPI y prompts
+    console.log("▶ [VERIFICACIÓN DE ESQUEMAS Y PROMPTS COMPACTOS POR BLOQUES]");
+    const exProps =
+      TRAINING_AI_RESPONSE_SCHEMA.properties.planEntrenamiento.properties.niveles.items.properties
+        .sesiones.items.properties.ejercicios.items.properties;
+    const sesProps =
+      TRAINING_AI_RESPONSE_SCHEMA.properties.planEntrenamiento.properties.niveles.items.properties
+        .sesiones.items.properties;
     assert(
       !("planAlimentacion" in TRAINING_AI_RESPONSE_SCHEMA.properties) &&
-        "planEntrenamiento" in TRAINING_AI_RESPONSE_SCHEMA.properties,
-      "TRAINING_AI_RESPONSE_SCHEMA contiene exclusivamente entrenamiento (sin planAlimentacion)"
+        "planEntrenamiento" in TRAINING_AI_RESPONSE_SCHEMA.properties &&
+        "niveles" in TRAINING_CONTINUATION_AI_RESPONSE_SCHEMA.properties &&
+        !("metadataGeneracion" in TRAINING_CONTINUATION_AI_RESPONSE_SCHEMA.properties),
+      "Esquemas de entrenamiento (Bloque 1 y Bloque 2) aislados de nutrición y sin duplicar encabezado"
+    );
+    assert(
+      !("instrucciones" in exProps) &&
+        !("observaciones" in exProps) &&
+        !("vueltaALaCalma" in sesProps) &&
+        "ejercicioId" in exProps &&
+        "series" in exProps &&
+        "repeticiones" in exProps &&
+        "descansoSegundos" in exProps,
+      "TRAINING_AI_RESPONSE_SCHEMA omite narrativa innecesaria manteniendo UUID y parámetros de prescripción"
     );
     assert(
       !("planEntrenamiento" in NUTRITION_AI_RESPONSE_SCHEMA.properties) &&
@@ -188,21 +249,49 @@ async function runParallelSuite() {
 
     const splitPrompts = buildSplitPlanningPrompts(sampleInput, catalog);
     assert(
-      splitPrompts.training.systemPrompt.includes("CATÁLOGO OFICIAL DE EJERCICIOS") &&
+      Boolean(splitPrompts.trainingBlocks?.block1) && Boolean(splitPrompts.trainingBlocks?.block2),
+      "buildSplitPlanningPrompts genera ambos bloques paralelos de entrenamiento (1-3 y 4-6)"
+    );
+    assert(
+      splitPrompts.trainingBlocks!.block1.systemPrompt.includes("CATÁLOGO OFICIAL DE EJERCICIOS") &&
+        splitPrompts.trainingBlocks!.block2.systemPrompt.includes("CATÁLOGO OFICIAL DE EJERCICIOS") &&
         !splitPrompts.nutrition.systemPrompt.includes("CATÁLOGO OFICIAL DE EJERCICIOS"),
-      "Solo el prompt de entrenamiento inyecta el catálogo de 100 ejercicios (ahorro masivo de tokens en nutrición)"
+      "Solo los prompts de entrenamiento inyectan el catálogo completo (ahorro de tokens en nutrición)"
+    );
+    assert(
+      [1, 2, 3, 4, 5, 6].every((n) =>
+        splitPrompts.trainingBlocks!.block1.systemPrompt.includes(`Nivel ${n}:`) &&
+        splitPrompts.trainingBlocks!.block2.systemPrompt.includes(`Nivel ${n}:`)
+      ) &&
+        splitPrompts.trainingBlocks!.block1.userPrompt.includes("5-6 ej/sesión") &&
+        splitPrompts.trainingBlocks!.block2.userPrompt.includes(`${catalog.length} ejercicios`) &&
+        catalog.every((c) => splitPrompts.trainingBlocks!.block1.systemPrompt.includes(c.id)),
+      "Prompt compacto conserva las 6 categorías de nivel, el rango de volumen (5-6) y todos los UUIDs del catálogo"
     );
 
-    const parsedTr = parseAndValidateTrainingAIOutput(trainingOnlyJson);
+    const parsedB1 = parseAndValidateTrainingBlockPrimaryOutput(trainingBlock1Json);
+    const parsedB2 = parseAndValidateTrainingBlockContinuationOutput(trainingBlock2Json);
+    const parsedTr = parsedB1.success && parsedB2.success
+      ? unifyTrainingBlocksAIOutput(parsedB1.data!, parsedB2.data!)
+      : { success: false as const, data: undefined };
     const parsedNu = parseAndValidateNutritionAIOutput(nutritionOnlyJson);
-    assert(parsedTr.success && parsedNu.success, "Validación Zod individual de entrenamiento y nutrición exitosa");
+    assert(
+      parsedB1.success &&
+        parsedB2.success &&
+        parsedTr.success &&
+        parsedNu.success,
+      "Validación Zod individual de bloques 1-3, 4-6, unificación 6 niveles y nutrición exitosa"
+    );
     const unifiedCheck = unifyAndValidateSplitAIOutput(parsedTr.data!, parsedNu.data!);
-    assert(unifiedCheck.success === true, "Unificación supera la validación Zod integral original (planningAIOutputSchema)");
+    assert(
+      unifiedCheck.success === true && unifiedCheck.data?.planEntrenamiento.niveles.length === 6,
+      "Unificación completa supera la validación Zod integral original (planningAIOutputSchema)"
+    );
 
     // =========================================================================
-    // CASOS 1 y 4: Ambas llamadas terminan correctamente Y se ejecutan en paralelo real
+    // CASOS 1 y 4: 3 llamadas paralelas (Bloque 1 + Bloque 2 + Nutrición)
     // =========================================================================
-    console.log("\n▶ [CASOS 1 y 4] Ejecución paralela real y finalización conjunta exitosa...");
+    console.log("\n▶ [CASOS 1 y 4] Ejecución paralela de 3 ramas (1-3, 4-6, Nutrición)...");
     {
       let currentInFlight = 0;
       let maxInFlight = 0;
@@ -218,15 +307,24 @@ async function runParallelSuite() {
               currentInFlight++;
               maxInFlight = Math.max(maxInFlight, currentInFlight);
               seenSchemas.push(params.config?.responseSchema);
-              const isTraining = params.config?.responseSchema === TRAINING_AI_RESPONSE_SCHEMA;
+              const seg = identifySegment(params.config?.responseSchema);
               try {
                 await waitOrAbort(80, params.config?.abortSignal);
+                if (seg === "block1") {
+                  return {
+                    text: trainingBlock1Json,
+                    usageMetadata: { promptTokenCount: 3200, candidatesTokenCount: 4500 },
+                  };
+                }
+                if (seg === "block2") {
+                  return {
+                    text: trainingBlock2Json,
+                    usageMetadata: { promptTokenCount: 3100, candidatesTokenCount: 4400 },
+                  };
+                }
                 return {
-                  text: isTraining ? trainingOnlyJson : nutritionOnlyJson,
-                  usageMetadata: {
-                    promptTokenCount: isTraining ? 4500 : 1200,
-                    candidatesTokenCount: isTraining ? 7200 : 6800,
-                  },
+                  text: nutritionOnlyJson,
+                  usageMetadata: { promptTokenCount: 1100, candidatesTokenCount: 6800 },
                 };
               } finally {
                 currentInFlight--;
@@ -242,31 +340,60 @@ async function runParallelSuite() {
       });
       const wallMs = Date.now() - t0;
 
-      assert(res.success === true, "Caso 1: ambas llamadas terminan correctamente");
-      assert(maxInFlight === 2, `Caso 4: concurrencia simultánea real verificada (maxInFlight=${maxInFlight})`);
+      assert(res.success === true, "Caso 1: las 3 llamadas terminan correctamente");
+      assert(maxInFlight === 3, `Caso 4: concurrencia simultánea real de 3 ramas verificada (maxInFlight=${maxInFlight})`);
       assert(
         wallMs >= 75 && wallMs < 150,
-        `Caso 4: dos llamadas de 80ms completan en paralelo en ${wallMs}ms (<150ms, no secuencial >=160ms)`
+        `Caso 4: tres llamadas de 80ms completan en paralelo en ${wallMs}ms (<150ms, no secuencial >=240ms)`
       );
       assert(
         seenSchemas.includes(TRAINING_AI_RESPONSE_SCHEMA) &&
+          seenSchemas.includes(TRAINING_CONTINUATION_AI_RESPONSE_SCHEMA) &&
           seenSchemas.includes(NUTRITION_AI_RESPONSE_SCHEMA),
         "Caso 1: cada llamada recibió su propio esquema Structured Output específico"
       );
       assert(
-        res.metrics?.promptTokens === 5700 && res.metrics?.completionTokens === 14000,
-        `Caso 1: métricas combinadas exactas (prompt=${res.metrics?.promptTokens}, completion=${res.metrics?.completionTokens})`
+        res.metrics?.promptTokens === 7400 && res.metrics?.completionTokens === 15700,
+        `Caso 1: métricas combinadas exactas de los 3 llamados (prompt=${res.metrics?.promptTokens}, completion=${res.metrics?.completionTokens})`
       );
       assert(
-        res.partes.training.attempts === 1 && res.partes.nutrition.attempts === 1,
-        `Caso 1: diagnósticos individuales registrados (training=${res.partes.training.elapsedMs}ms, nutrition=${res.partes.nutrition.elapsedMs}ms)`
+        res.partes.trainingBlock1?.attempts === 1 &&
+          res.partes.trainingBlock2?.attempts === 1 &&
+          res.partes.nutrition.attempts === 1,
+        `Caso 1: diagnósticos por bloque registrados (b1=${res.partes.trainingBlock1?.elapsedMs}ms, b2=${res.partes.trainingBlock2?.elapsedMs}ms, nut=${res.partes.nutrition.elapsedMs}ms)`
+      );
+
+      // Compatibilidad retroactiva de invocación de 2 ramas sin trainingBlocks
+      const legacyPrompts = { training: splitPrompts.training, nutrition: splitPrompts.nutrition };
+      const legacyProvider = new GeminiAIPlanningProvider(
+        "fake-prod-key-parallel-suite",
+        90000,
+        "gemini-3.6-flash",
+        {
+          models: {
+            async generateContent(params) {
+              const seg = identifySegment(params.config?.responseSchema);
+              return {
+                text: seg === "block1" ? trainingOnlyJson : nutritionOnlyJson,
+                usageMetadata: { promptTokenCount: 1000, candidatesTokenCount: 2000 },
+              };
+            },
+          },
+        }
+      );
+      const legacyRes = await legacyProvider.generateParallelPlan(sampleInput, legacyPrompts, {
+        correlationId: "par-legacy-2",
+      });
+      assert(
+        legacyRes.success === true && !legacyRes.trainingBlock2RawText,
+        "Compatibilidad: modo 2 llamadas sigue operativo si se invoca sin trainingBlocks"
       );
     }
 
     // =========================================================================
-    // CASO 2: Entrenamiento termina antes que nutrición
+    // CASO 2: Entrenamiento (ambos bloques) termina antes que nutrición
     // =========================================================================
-    console.log("\n▶ [CASO 2] Entrenamiento termina antes que nutrición...");
+    console.log("\n▶ [CASO 2] Bloques de entrenamiento terminan antes que nutrición...");
     {
       const completionOrder: string[] = [];
       const provider = new GeminiAIPlanningProvider(
@@ -276,10 +403,15 @@ async function runParallelSuite() {
         {
           models: {
             async generateContent(params) {
-              const isTraining = params.config?.responseSchema === TRAINING_AI_RESPONSE_SCHEMA;
-              await waitOrAbort(isTraining ? 25 : 90, params.config?.abortSignal);
+              const seg = identifySegment(params.config?.responseSchema);
+              await waitOrAbort(seg === "nutrition" ? 90 : 25, params.config?.abortSignal);
               return {
-                text: isTraining ? trainingOnlyJson : nutritionOnlyJson,
+                text:
+                  seg === "block1"
+                    ? trainingBlock1Json
+                    : seg === "block2"
+                    ? trainingBlock2Json
+                    : nutritionOnlyJson,
                 usageMetadata: { promptTokenCount: 1000, candidatesTokenCount: 3000 },
               };
             },
@@ -288,19 +420,20 @@ async function runParallelSuite() {
       );
 
       const res = await provider.generateParallelPlan(sampleInput, splitPrompts, {
-        onPartComplete: (diag) => completionOrder.push(diag.part),
+        onPartComplete: (diag) => completionOrder.push(diag.segment || diag.part),
       });
-      assert(res.success === true, "Caso 2: operación completa exitosamente cuando ambas finalizan");
+      assert(res.success === true, "Caso 2: operación completa exitosamente cuando las 3 ramas finalizan");
       assert(
-        completionOrder[0] === "training" && completionOrder[1] === "nutrition",
-        `Caso 2: training terminó antes que nutrition (orden: ${completionOrder.join(" -> ")}, tiempos: ${res.partes.training.elapsedMs}ms vs ${res.partes.nutrition.elapsedMs}ms)`
+        completionOrder.slice(0, 2).every((s) => s.startsWith("training")) &&
+          completionOrder[2] === "nutrition",
+        `Caso 2: bloques de training terminaron antes que nutrition (orden: ${completionOrder.join(" -> ")})`
       );
     }
 
     // =========================================================================
     // CASO 3: Nutrición termina antes que entrenamiento
     // =========================================================================
-    console.log("\n▶ [CASO 3] Nutrición termina antes que entrenamiento...");
+    console.log("\n▶ [CASO 3] Nutrición termina antes que bloques de entrenamiento...");
     {
       const completionOrder: string[] = [];
       const provider = new GeminiAIPlanningProvider(
@@ -310,10 +443,15 @@ async function runParallelSuite() {
         {
           models: {
             async generateContent(params) {
-              const isTraining = params.config?.responseSchema === TRAINING_AI_RESPONSE_SCHEMA;
-              await waitOrAbort(isTraining ? 90 : 25, params.config?.abortSignal);
+              const seg = identifySegment(params.config?.responseSchema);
+              await waitOrAbort(seg === "nutrition" ? 25 : 90, params.config?.abortSignal);
               return {
-                text: isTraining ? trainingOnlyJson : nutritionOnlyJson,
+                text:
+                  seg === "block1"
+                    ? trainingBlock1Json
+                    : seg === "block2"
+                    ? trainingBlock2Json
+                    : nutritionOnlyJson,
                 usageMetadata: { promptTokenCount: 1000, candidatesTokenCount: 3000 },
               };
             },
@@ -322,21 +460,23 @@ async function runParallelSuite() {
       );
 
       const res = await provider.generateParallelPlan(sampleInput, splitPrompts, {
-        onPartComplete: (diag) => completionOrder.push(diag.part),
+        onPartComplete: (diag) => completionOrder.push(diag.segment || diag.part),
       });
-      assert(res.success === true, "Caso 3: operación completa exitosamente cuando ambas finalizan");
+      assert(res.success === true, "Caso 3: operación completa exitosamente cuando las 3 finalizan");
       assert(
-        completionOrder[0] === "nutrition" && completionOrder[1] === "training",
-        `Caso 3: nutrition terminó antes que training (orden: ${completionOrder.join(" -> ")}, tiempos: ${res.partes.nutrition.elapsedMs}ms vs ${res.partes.training.elapsedMs}ms)`
+        completionOrder[0] === "nutrition" &&
+          completionOrder.slice(1).every((s) => s.startsWith("training")),
+        `Caso 3: nutrition terminó antes que bloques de training (orden: ${completionOrder.join(" -> ")})`
       );
     }
 
     // =========================================================================
-    // CASO 5: Entrenamiento falla y nutrición se cancela de inmediato
+    // CASO 5: Un bloque de entrenamiento falla y cancela de inmediato a los otros 2
     // =========================================================================
-    console.log("\n▶ [CASO 5] Entrenamiento falla y nutrición se cancela...");
+    console.log("\n▶ [CASO 5] Bloque de entrenamiento falla y cancela bloque hermano y nutrición...");
     {
-      let nutritionSignalAborted: boolean = false;
+      let block1Aborted = false;
+      let nutritionSignalAborted = false;
       const provider = new GeminiAIPlanningProvider(
         "fake-prod-key-parallel-suite",
         90000,
@@ -344,16 +484,17 @@ async function runParallelSuite() {
         {
           models: {
             async generateContent(params) {
-              const isTraining = params.config?.responseSchema === TRAINING_AI_RESPONSE_SCHEMA;
-              if (isTraining) {
+              const seg = identifySegment(params.config?.responseSchema);
+              if (seg === "block2") {
                 await waitOrAbort(20, params.config?.abortSignal);
                 throw makeHttpError(400, "INVALID_ARGUMENT");
               }
               params.config?.abortSignal?.addEventListener("abort", () => {
-                nutritionSignalAborted = true;
+                if (seg === "block1") block1Aborted = true;
+                else nutritionSignalAborted = true;
               });
               await waitOrAbort(5000, params.config?.abortSignal);
-              return { text: nutritionOnlyJson };
+              return { text: seg === "block1" ? trainingBlock1Json : nutritionOnlyJson };
             },
           },
         }
@@ -363,20 +504,23 @@ async function runParallelSuite() {
       const res = await provider.generateParallelPlan(sampleInput, splitPrompts);
       const elapsed = Date.now() - t0;
 
-      assert(res.success === false && res.errorCode === "INVALID_REQUEST", "Caso 5: retorna fallo controlado de training");
-      assert(Boolean(nutritionSignalAborted), "Caso 5: AbortSignal de nutrition fue cancelado inmediatamente");
+      assert(res.success === false && res.errorCode === "INVALID_REQUEST", "Caso 5: retorna fallo controlado de training_block_2");
+      assert(block1Aborted && nutritionSignalAborted, "Caso 5: AbortSignal canceló inmediatamente tanto bloque 1 como nutrition");
       assert(
-        res.partes.nutrition.cancelledBySibling === true && elapsed < 500,
-        `Caso 5: nutrition se detuvo en ${elapsed}ms sin esperar los 5000ms`
+        res.partes.nutrition.cancelledBySibling === true &&
+          res.partes.trainingBlock1?.cancelledBySibling === true &&
+          elapsed < 500,
+        `Caso 5: ramas hermanas detenidas en ${elapsed}ms sin esperar 5000ms`
       );
     }
 
     // =========================================================================
-    // CASO 6: Nutrición falla y entrenamiento se cancela de inmediato
+    // CASO 6: Nutrición falla y cancela ambos bloques de entrenamiento
     // =========================================================================
-    console.log("\n▶ [CASO 6] Nutrición falla y entrenamiento se cancela...");
+    console.log("\n▶ [CASO 6] Nutrición falla y cancela ambos bloques de entrenamiento...");
     {
-      let trainingSignalAborted: boolean = false;
+      let b1Aborted = false;
+      let b2Aborted = false;
       const provider = new GeminiAIPlanningProvider(
         "fake-prod-key-parallel-suite",
         90000,
@@ -384,16 +528,17 @@ async function runParallelSuite() {
         {
           models: {
             async generateContent(params) {
-              const isTraining = params.config?.responseSchema === TRAINING_AI_RESPONSE_SCHEMA;
-              if (!isTraining) {
+              const seg = identifySegment(params.config?.responseSchema);
+              if (seg === "nutrition") {
                 await waitOrAbort(20, params.config?.abortSignal);
                 throw makeHttpError(403, "PERMISSION_DENIED");
               }
               params.config?.abortSignal?.addEventListener("abort", () => {
-                trainingSignalAborted = true;
+                if (seg === "block1") b1Aborted = true;
+                else b2Aborted = true;
               });
               await waitOrAbort(5000, params.config?.abortSignal);
-              return { text: trainingOnlyJson };
+              return { text: seg === "block1" ? trainingBlock1Json : trainingBlock2Json };
             },
           },
         }
@@ -404,10 +549,10 @@ async function runParallelSuite() {
       const elapsed = Date.now() - t0;
 
       assert(res.success === false && res.errorCode === "AUTH_ERROR", "Caso 6: retorna fallo controlado de nutrition");
-      assert(Boolean(trainingSignalAborted), "Caso 6: AbortSignal de training fue cancelado inmediatamente");
+      assert(b1Aborted && b2Aborted, "Caso 6: AbortSignal canceló ambos bloques de training inmediatamente");
       assert(
         res.partes.training.cancelledBySibling === true && elapsed < 500,
-        `Caso 6: training se detuvo en ${elapsed}ms sin esperar los 5000ms`
+        `Caso 6: training detenido en ${elapsed}ms sin esperar 5000ms`
       );
     }
 
@@ -418,7 +563,8 @@ async function runParallelSuite() {
     {
       let fakeClock = 1_000_000;
       const sleeps: number[] = [];
-      let trCalls = 0;
+      let b1Calls = 0;
+      let b2Calls = 0;
       let nuCalls = 0;
 
       const provider = new GeminiAIPlanningProvider(
@@ -428,17 +574,20 @@ async function runParallelSuite() {
         {
           models: {
             async generateContent(params) {
-              const isTraining = params.config?.responseSchema === TRAINING_AI_RESPONSE_SCHEMA;
+              const seg = identifySegment(params.config?.responseSchema);
               fakeClock += 500;
-              if (isTraining) {
-                trCalls++;
-                if (trCalls <= 2) throw makeHttpError(503, "UNAVAILABLE");
-                return { text: trainingOnlyJson, usageMetadata: { promptTokenCount: 1000, candidatesTokenCount: 3000 } };
-              } else {
-                nuCalls++;
-                if (nuCalls === 1) throw makeHttpError(503, "UNAVAILABLE");
-                return { text: nutritionOnlyJson, usageMetadata: { promptTokenCount: 800, candidatesTokenCount: 2800 } };
+              if (seg === "block1") {
+                b1Calls++;
+                if (b1Calls <= 2) throw makeHttpError(503, "UNAVAILABLE");
+                return { text: trainingBlock1Json, usageMetadata: { promptTokenCount: 1000, candidatesTokenCount: 2000 } };
               }
+              if (seg === "block2") {
+                b2Calls++;
+                return { text: trainingBlock2Json, usageMetadata: { promptTokenCount: 1000, candidatesTokenCount: 2000 } };
+              }
+              nuCalls++;
+              if (nuCalls === 1) throw makeHttpError(503, "UNAVAILABLE");
+              return { text: nutritionOnlyJson, usageMetadata: { promptTokenCount: 800, candidatesTokenCount: 2800 } };
             },
           },
         },
@@ -453,10 +602,10 @@ async function runParallelSuite() {
       );
 
       const res = await provider.generateParallelPlan(sampleInput, splitPrompts);
-      assert(res.success === true, "Caso 8: ambas ramas se recuperan tras errores 503 transitorios");
+      assert(res.success === true, "Caso 8: las 3 ramas se recuperan tras errores 503 transitorios");
       assert(
-        trCalls === 3 && nuCalls === 2,
-        `Caso 8: training ejecutó 3 intentos y nutrition 2 intentos (tr=${trCalls}, nu=${nuCalls})`
+        b1Calls === 3 && b2Calls === 1 && nuCalls === 2,
+        `Caso 8: block1=3, block2=1, nutrition=2 intentos (${b1Calls}/${b2Calls}/${nuCalls})`
       );
       assert(
         sleeps.includes(2250) && sleeps.includes(5500),
@@ -469,7 +618,7 @@ async function runParallelSuite() {
     // =========================================================================
     console.log("\n▶ [CASO 9] Error 429 no activa reintentos...");
     {
-      let trCalls = 0;
+      let b1Calls = 0;
       const provider = new GeminiAIPlanningProvider(
         "fake-prod-key-parallel-suite",
         90000,
@@ -477,13 +626,13 @@ async function runParallelSuite() {
         {
           models: {
             async generateContent(params) {
-              const isTraining = params.config?.responseSchema === TRAINING_AI_RESPONSE_SCHEMA;
-              if (isTraining) {
-                trCalls++;
+              const seg = identifySegment(params.config?.responseSchema);
+              if (seg === "block1") {
+                b1Calls++;
                 throw makeHttpError(429, "RESOURCE_EXHAUSTED");
               }
               await waitOrAbort(2000, params.config?.abortSignal);
-              return { text: nutritionOnlyJson };
+              return { text: seg === "block2" ? trainingBlock2Json : nutritionOnlyJson };
             },
           },
         }
@@ -491,16 +640,17 @@ async function runParallelSuite() {
 
       const res = await provider.generateParallelPlan(sampleInput, splitPrompts);
       assert(res.success === false && res.errorCode === "RATE_LIMIT", "Caso 9: 429 clasificado como RATE_LIMIT");
-      assert(trCalls === 1, `Caso 9: 0 reintentos ante 429 (intentos ejecutados: ${trCalls})`);
+      assert(b1Calls === 1, `Caso 9: 0 reintentos ante 429 (intentos ejecutados: ${b1Calls})`);
     }
 
     // =========================================================================
-    // CASO 10: Timeout global cancela ambas llamadas y limpia temporizadores
+    // CASO 10: Timeout global compartido cancela las 3 llamadas y limpia temporizadores
     // =========================================================================
-    console.log("\n▶ [CASO 10] Timeout global cancela ambas llamadas...");
+    console.log("\n▶ [CASO 10] Timeout global compartido cancela las 3 llamadas...");
     {
-      let trAborted: boolean = false;
-      let nuAborted: boolean = false;
+      let b1Aborted = false;
+      let b2Aborted = false;
+      let nuAborted = false;
 
       const provider = new GeminiAIPlanningProvider(
         "fake-prod-key-parallel-suite",
@@ -509,46 +659,49 @@ async function runParallelSuite() {
         {
           models: {
             async generateContent(params) {
-              const isTraining = params.config?.responseSchema === TRAINING_AI_RESPONSE_SCHEMA;
+              const seg = identifySegment(params.config?.responseSchema);
               params.config?.abortSignal?.addEventListener("abort", () => {
-                if (isTraining) trAborted = true;
+                if (seg === "block1") b1Aborted = true;
+                else if (seg === "block2") b2Aborted = true;
                 else nuAborted = true;
               });
-              return new Promise(() => {}); // Nunca responde
+              return new Promise(() => {});
             },
           },
         }
       );
 
       const res = await provider.generateParallelPlan(sampleInput, splitPrompts);
-      assert(res.success === false && res.isTimeout === true && res.errorCode === "TIMEOUT", "Caso 10: retorna TIMEOUT global");
-      assert(Boolean(trAborted) && Boolean(nuAborted), "Caso 10: AbortSignal canceló realmente ambas llamadas colgadas");
+      assert(res.success === false && res.isTimeout === true && res.errorCode === "TIMEOUT", "Caso 10: retorna TIMEOUT global compartido");
+      assert(b1Aborted && b2Aborted && nuAborted, "Caso 10: AbortSignal canceló realmente las 3 llamadas colgadas");
       assert(
-        res.partes.training.attempts === 1 && res.partes.nutrition.attempts === 1,
+        res.partes.trainingBlock1?.attempts === 1 &&
+          res.partes.trainingBlock2?.attempts === 1 &&
+          res.partes.nutrition.attempts === 1,
         "Caso 10: 0 reintentos tras agotamiento del presupuesto global"
       );
     }
 
     // =========================================================================
-    // CONTROL DE CUOTA AI_MAX_RPM (SECCIÓN 8)
+    // CONTROL DE CUOTA AI_MAX_RPM (SECCIÓN 8: 3 llamadas por generación sin subir RPM)
     // =========================================================================
-    console.log("\n▶ [SECCIÓN 8] Control de cuota AI_MAX_RPM agrupa las 2 llamadas en 1 generación...");
+    console.log("\n▶ [SECCIÓN 8] Control de cuota AI_MAX_RPM agrupa las 3 llamadas en 1 generación...");
     {
       const limiter = new ParallelAIRateLimiter({
-        maxRpm: 4,
+        maxRpm: 6,
         maxConcurrentGenerations: 2,
         enforceInTest: true,
       });
 
-      const r1 = limiter.tryReserveGenerationCalls({ generationKey: "gen-1", socioId: "s1", callCount: 2, now: 1000 });
-      assert(r1.allowed === true && r1.remainingRpm === 2, "Primera generación paralela reserva 2 llamadas de 4 RPM");
+      const r1 = limiter.tryReserveGenerationCalls({ generationKey: "gen-1", socioId: "s1", callCount: 3, now: 1000 });
+      assert(r1.allowed === true && r1.remainingRpm === 3, "Primera generación de 3 llamadas reserva 3 de 6 RPM");
       limiter.releaseGeneration("gen-1");
 
-      const r2 = limiter.tryReserveGenerationCalls({ generationKey: "gen-2", socioId: "s1", callCount: 2, now: 2000 });
-      assert(r2.allowed === true && r2.remainingRpm === 0, "Segunda generación paralela consume las 2 RPM restantes");
+      const r2 = limiter.tryReserveGenerationCalls({ generationKey: "gen-2", socioId: "s1", callCount: 3, now: 2000 });
+      assert(r2.allowed === true && r2.remainingRpm === 0, "Segunda generación de 3 llamadas consume las 3 RPM restantes");
       limiter.releaseGeneration("gen-2");
 
-      const r3 = limiter.tryReserveGenerationCalls({ generationKey: "gen-3", socioId: "s1", callCount: 2, now: 3000 });
+      const r3 = limiter.tryReserveGenerationCalls({ generationKey: "gen-3", socioId: "s1", callCount: 3, now: 3000 });
       assert(r3.allowed === false, "Tercera generación dentro del mismo minuto es bloqueada sin sobrepasar AI_MAX_RPM");
     }
 
@@ -618,17 +771,15 @@ async function runParallelSuite() {
         },
       });
 
-      // CASO 7 + 11: Nutrición devuelve Zod inválido (<20 recetas) mientras training es válido -> rechaza propuesta completa, 0 escrituras parciales
-      let siblingAbortedOnZod: boolean = false;
-      const badNutritionJson = JSON.stringify({
-        planAlimentacion: {
-          ...fullPlan.planAlimentacion,
-          recetas: fullPlan.planAlimentacion.recetas.slice(0, 3), // Inválido (< 20 recetas)
-        },
+      // CASO 7 + 11: Bloque 2 de entrenamiento devuelve Zod inválido (<3 niveles) mientras Bloque 1 y Nutrición están en curso
+      let b1AbortedOnZod = false;
+      let nuAbortedOnZod = false;
+      const badBlock2Json = JSON.stringify({
+        niveles: fullPlan.planEntrenamiento.niveles.slice(3, 5).map(stripNarrative), // Inválido: falta nivel 6
         evaluacionSeguridad: {
           requiresHumanReview: true,
           banderasAdvertencia: [],
-          alergiasDetectadasYMitigadas: [],
+          observacionesMedicasDeclaradas: "",
         },
       });
 
@@ -639,15 +790,16 @@ async function runParallelSuite() {
         {
           models: {
             async generateContent(params) {
-              const isTraining = params.config?.responseSchema === TRAINING_AI_RESPONSE_SCHEMA;
-              if (!isTraining) {
-                return { text: badNutritionJson };
+              const seg = identifySegment(params.config?.responseSchema);
+              if (seg === "block2") {
+                return { text: badBlock2Json };
               }
               params.config?.abortSignal?.addEventListener("abort", () => {
-                siblingAbortedOnZod = true;
+                if (seg === "block1") b1AbortedOnZod = true;
+                else nuAbortedOnZod = true;
               });
               await waitOrAbort(2000, params.config?.abortSignal);
-              return { text: trainingOnlyJson };
+              return { text: seg === "block1" ? trainingBlock1Json : nutritionOnlyJson };
             },
           },
         }
@@ -660,9 +812,12 @@ async function runParallelSuite() {
 
       assert(
         badZodRes.success === false && Boolean(badZodRes.error?.includes("estructura requerida")),
-        "Caso 7: una respuesta Zod inválida rechaza la propuesta completa"
+        "Caso 7: un bloque Zod inválido rechaza la propuesta completa"
       );
-      assert(Boolean(siblingAbortedOnZod), "Caso 7: validación Zod temprana canceló la llamada hermana en vuelo");
+      assert(
+        b1AbortedOnZod && nuAbortedOnZod,
+        "Caso 7: validación Zod temprana del bloque 2 canceló bloque 1 y nutrición en vuelo"
+      );
 
       const partialEntr = await prisma.planEntrenamiento.count({ where: { socioId: testSocioId } });
       const partialAlim = await prisma.planAlimentacion.count({ where: { socioId: testSocioId } });
@@ -682,7 +837,7 @@ async function runParallelSuite() {
         `Caso 13 (error): exactamente 1 AuditLog de error (encontrados: ${auditsAfterBadZod.length})`
       );
 
-      // CASOS 12, 13, 14, 15, 16: Generación paralela completa -> unificación -> Zod integral -> Catálogo -> Safety Evaluator -> HITL
+      // CASOS 12, 13, 14, 15, 16: Generación paralela de 3 ramas -> unificación -> Zod integral -> Catálogo -> Safety Evaluator -> HITL
       // Incluir una receta con ingrediente "maní" para verificar que Safety Evaluator audita el objeto unificado completo
       const nutritionWithAllergenFlagJson = JSON.stringify({
         planAlimentacion: {
@@ -710,14 +865,23 @@ async function runParallelSuite() {
         {
           models: {
             async generateContent(params) {
-              const isTraining = params.config?.responseSchema === TRAINING_AI_RESPONSE_SCHEMA;
-              await waitOrAbort(isTraining ? 30 : 45, params.config?.abortSignal);
+              const seg = identifySegment(params.config?.responseSchema);
+              await waitOrAbort(seg === "nutrition" ? 45 : 30, params.config?.abortSignal);
+              if (seg === "block1") {
+                return {
+                  text: trainingBlock1Json,
+                  usageMetadata: { promptTokenCount: 2400, candidatesTokenCount: 3600 },
+                };
+              }
+              if (seg === "block2") {
+                return {
+                  text: trainingBlock2Json,
+                  usageMetadata: { promptTokenCount: 2300, candidatesTokenCount: 3500 },
+                };
+              }
               return {
-                text: isTraining ? trainingOnlyJson : nutritionWithAllergenFlagJson,
-                usageMetadata: {
-                  promptTokenCount: isTraining ? 4200 : 1100,
-                  candidatesTokenCount: isTraining ? 7100 : 6900,
-                },
+                text: nutritionWithAllergenFlagJson,
+                usageMetadata: { promptTokenCount: 1100, candidatesTokenCount: 6900 },
               };
             },
           },

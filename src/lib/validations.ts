@@ -484,6 +484,40 @@ export const trainingAIOutputSchema = z.object({
 
 export type TrainingAIOutput = z.infer<typeof trainingAIOutputSchema>
 
+export function createPlanEntrenamientoBloqueSchema(expectedLevels: readonly number[]) {
+    const expectedSorted = [...expectedLevels].sort((a, b) => a - b)
+    return z.array(nivelEntrenamientoAISchema)
+        .length(expectedSorted.length, `El bloque de entrenamiento debe contener exactamente ${expectedSorted.length} niveles`)
+        .refine(
+            (niveles) => {
+                const sorted = niveles.map((n) => n.numeroNivel).sort((a, b) => a - b)
+                return JSON.stringify(sorted) === JSON.stringify(expectedSorted)
+            },
+            { message: `Los niveles del bloque deben ser exactamente ${expectedSorted.join(", ")} sin duplicados` }
+        )
+}
+
+export const trainingBlockPrimaryAIOutputSchema = z.object({
+    metadataGeneracion: trainingAIOutputSchema.shape.metadataGeneracion,
+    planEntrenamiento: z.object({
+        titulo: z.string().min(1, "Título de plan requerido"),
+        descripcionGeneral: z.string().min(1, "Descripción requerida"),
+        splitSugerido: z.string().max(100).optional().nullable(),
+        frecuenciaSemanal: z.number().int().min(1).max(7),
+        niveles: createPlanEntrenamientoBloqueSchema([1, 2, 3]),
+    }),
+    evaluacionSeguridad: trainingAIOutputSchema.shape.evaluacionSeguridad,
+})
+
+export type TrainingBlockPrimaryAIOutput = z.infer<typeof trainingBlockPrimaryAIOutputSchema>
+
+export const trainingBlockContinuationAIOutputSchema = z.object({
+    niveles: createPlanEntrenamientoBloqueSchema([4, 5, 6]),
+    evaluacionSeguridad: trainingAIOutputSchema.shape.evaluacionSeguridad,
+})
+
+export type TrainingBlockContinuationAIOutput = z.infer<typeof trainingBlockContinuationAIOutputSchema>
+
 export const nutritionAIOutputSchema = z.object({
     planAlimentacion: planAlimentacionJSONSchema,
     evaluacionSeguridad: z.object({

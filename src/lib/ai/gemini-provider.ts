@@ -6,6 +6,7 @@ import {
   AIProviderMetrics,
   AIProviderErrorCode,
   AIPartKind,
+  AISegmentKind,
   AIPartDiagnostics,
   SplitPlanningPrompts,
   AIParallelGenerationOptions,
@@ -250,33 +251,120 @@ export const PLANNING_AI_RESPONSE_SCHEMA = {
   ],
 };
 
+const COMPACT_EJERCICIO_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    ejercicioId: { type: Type.STRING },
+    nombre: { type: Type.STRING },
+    grupoMuscular: { type: Type.STRING },
+    series: { type: Type.INTEGER },
+    repeticiones: { type: Type.STRING },
+    descansoSegundos: { type: Type.INTEGER },
+    tempo: { type: Type.STRING },
+    rpe: { type: Type.NUMBER },
+  },
+  required: [
+    "ejercicioId",
+    "nombre",
+    "grupoMuscular",
+    "series",
+    "repeticiones",
+    "descansoSegundos",
+  ],
+};
+
+const COMPACT_NIVELES_SCHEMA = {
+  type: Type.ARRAY,
+  items: {
+    type: Type.OBJECT,
+    properties: {
+      numeroNivel: { type: Type.INTEGER },
+      nombreNivel: { type: Type.STRING },
+      objetivoEspecifico: { type: Type.STRING },
+      duracionSugeridaSemanas: { type: Type.INTEGER },
+      criteriosDeProgreso: { type: Type.STRING },
+      criteriosDeRegresion: { type: Type.STRING },
+      sesiones: {
+        type: Type.ARRAY,
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            nombre: { type: Type.STRING },
+            dia: { type: Type.STRING },
+            calentamiento: { type: Type.STRING },
+            ejercicios: {
+              type: Type.ARRAY,
+              items: COMPACT_EJERCICIO_SCHEMA,
+            },
+          },
+          required: ["nombre", "calentamiento", "ejercicios"],
+        },
+      },
+    },
+    required: [
+      "numeroNivel",
+      "nombreNivel",
+      "objetivoEspecifico",
+      "duracionSugeridaSemanas",
+      "criteriosDeProgreso",
+      "criteriosDeRegresion",
+      "sesiones",
+    ],
+  },
+};
+
+const TRAINING_EVALUACION_SEGURIDAD_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    requiresHumanReview: { type: Type.BOOLEAN },
+    banderasAdvertencia: {
+      type: Type.ARRAY,
+      items: { type: Type.STRING },
+    },
+    observacionesMedicasDeclaradas: { type: Type.STRING },
+  },
+  required: [
+    "requiresHumanReview",
+    "banderasAdvertencia",
+    "observacionesMedicasDeclaradas",
+  ],
+};
+
 /**
- * Esquema Structured Output exclusivo para Llamada A (Entrenamiento de 6 niveles).
- * No solicita recetas ni bloques nutricionales.
+ * Esquema Structured Output compacto para Llamada A (Entrenamiento completo o Bloque 1: Niveles 1-3).
+ * Omite campos narrativos redundantes (instrucciones, observaciones, vueltaALaCalma) sin quitar requisitos.
  */
 export const TRAINING_AI_RESPONSE_SCHEMA = {
   type: Type.OBJECT,
   properties: {
     metadataGeneracion: PLANNING_AI_RESPONSE_SCHEMA.properties.metadataGeneracion,
-    planEntrenamiento: PLANNING_AI_RESPONSE_SCHEMA.properties.planEntrenamiento,
-    evaluacionSeguridad: {
+    planEntrenamiento: {
       type: Type.OBJECT,
       properties: {
-        requiresHumanReview: { type: Type.BOOLEAN },
-        banderasAdvertencia: {
-          type: Type.ARRAY,
-          items: { type: Type.STRING },
-        },
-        observacionesMedicasDeclaradas: { type: Type.STRING },
+        titulo: { type: Type.STRING },
+        descripcionGeneral: { type: Type.STRING },
+        splitSugerido: { type: Type.STRING },
+        frecuenciaSemanal: { type: Type.INTEGER },
+        niveles: COMPACT_NIVELES_SCHEMA,
       },
-      required: [
-        "requiresHumanReview",
-        "banderasAdvertencia",
-        "observacionesMedicasDeclaradas",
-      ],
+      required: ["titulo", "descripcionGeneral", "frecuenciaSemanal", "niveles"],
     },
+    evaluacionSeguridad: TRAINING_EVALUACION_SEGURIDAD_SCHEMA,
   },
   required: ["metadataGeneracion", "planEntrenamiento", "evaluacionSeguridad"],
+};
+
+/**
+ * Esquema Structured Output para Bloque 2 de Entrenamiento (Niveles 4-6),
+ * evitando duplicar metadataGeneracion y encabezado del plan.
+ */
+export const TRAINING_CONTINUATION_AI_RESPONSE_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    niveles: COMPACT_NIVELES_SCHEMA,
+    evaluacionSeguridad: TRAINING_EVALUACION_SEGURIDAD_SCHEMA,
+  },
+  required: ["niveles", "evaluacionSeguridad"],
 };
 
 /**
@@ -1003,12 +1091,14 @@ export class GeminiAIPlanningProvider implements AIPlanningProvider {
 
     const generationKey = options?.correlationId || randomUUID().slice(0, 12);
     const socioId = options?.socioId || input?.socio?.id;
+    const isSegmented = Boolean(prompts.trainingBlocks);
+    const requiredCallCount = isSegmented ? 3 : 2;
 
-    // Control de cuota AI_MAX_RPM y concurrencia: reservar las 2 llamadas simultáneas bajo una misma generación lógica
+    // Control de cuota AI_MAX_RPM y concurrencia: reservar las llamadas simultáneas bajo una misma generación lógica
     const reservation = this.rateLimiter.tryReserveGenerationCalls({
       generationKey,
       socioId,
-      callCount: 2,
+      callCount: requiredCallCount,
       now: nowFn(),
     });
 
@@ -1094,10 +1184,11 @@ export class GeminiAIPlanningProvider implements AIPlanningProvider {
     };
 
     const executeBranch = async (
-      part: AIPartKind,
+      segment: AISegmentKind,
       prompt: { systemPrompt: string; userPrompt: string },
       responseSchema: Record<string, any>
     ): Promise<{ diag: AIPartDiagnostics; rawText?: string }> => {
+      const part: AIPartKind = segment === "nutrition" ? "nutrition" : "training";
       const partStart = nowFn();
       let attemptsExecuted = 0;
       let lastPromptTokens: number | undefined;
@@ -1331,16 +1422,16 @@ export class GeminiAIPlanningProvider implements AIPlanningProvider {
             };
           }
 
-          // Validación temprana por parte (JSON + Zod específico): si falla, cancelar de inmediato la hermana en curso
+          // Validación temprana por parte (JSON + Zod específico): si falla, cancelar de inmediato las ramas hermanas en curso
           if (options?.validatePart) {
-            const validation = options.validatePart(part, rawText);
+            const validation = options.validatePart(segment, rawText);
             if (!validation.valid) {
               const valError =
                 validation.error ||
-                `La respuesta IA (${part}) no cumple con la estructura requerida.`;
-              console.warn("[AI][GeminiProvider] Validación Zod fallida en rama paralela; cancelando hermana", {
+                `La respuesta IA (${segment}) no cumple con la estructura requerida.`;
+              console.warn("[AI][GeminiProvider] Validación Zod fallida en rama paralela; cancelando hermanas", {
                 correlationId: generationKey,
-                part,
+                part: segment,
                 attempt,
                 maxAttempts,
                 errorCode: "VALIDATION_ERROR",
@@ -1391,7 +1482,7 @@ export class GeminiAIPlanningProvider implements AIPlanningProvider {
 
           console.info("[AI][GeminiProvider] Rama paralela completada con Gemini", {
             correlationId: generationKey,
-            part,
+            part: segment,
             attempt,
             maxAttempts,
             attemptElapsedMs,
@@ -1404,7 +1495,7 @@ export class GeminiAIPlanningProvider implements AIPlanningProvider {
             environmentType,
           });
 
-          options?.onPartComplete?.(successDiag);
+          options?.onPartComplete?.({ ...successDiag, segment });
 
           return {
             diag: successDiag,
@@ -1578,11 +1669,86 @@ export class GeminiAIPlanningProvider implements AIPlanningProvider {
       return { diag: lastDiag };
     };
 
+    const mergeTrainingDiagnostics = (
+      b1: AIPartDiagnostics,
+      b2: AIPartDiagnostics
+    ): AIPartDiagnostics => {
+      const promptSum = (b1.promptTokens || 0) + (b2.promptTokens || 0);
+      const completionSum = (b1.completionTokens || 0) + (b2.completionTokens || 0);
+      const maxElapsed = Math.max(b1.elapsedMs, b2.elapsedMs);
+      const maxAtt = Math.max(b1.attempts, b2.attempts);
+
+      if (b1.success && b2.success) {
+        return {
+          part: "training",
+          success: true,
+          attempts: maxAtt,
+          elapsedMs: maxElapsed,
+          promptTokens: promptSum > 0 ? promptSum : undefined,
+          completionTokens: completionSum > 0 ? completionSum : undefined,
+          httpStatus: 200,
+          isTimeout: false,
+          cancelledBySibling: false,
+        };
+      }
+
+      const root =
+        !b1.success && !b1.cancelledBySibling
+          ? b1
+          : !b2.success && !b2.cancelledBySibling
+          ? b2
+          : b1;
+
+      return {
+        part: "training",
+        success: false,
+        attempts: maxAtt,
+        elapsedMs: maxElapsed,
+        promptTokens: promptSum > 0 ? promptSum : undefined,
+        completionTokens: completionSum > 0 ? completionSum : undefined,
+        errorCode: root.errorCode,
+        httpStatus: root.httpStatus ?? null,
+        isTimeout: Boolean(b1.isTimeout || b2.isTimeout),
+        cancelledBySibling: Boolean(b1.cancelledBySibling && b2.cancelledBySibling),
+        error: root.error,
+      };
+    };
+
     try {
-      const [trainingRes, nutritionRes] = await Promise.all([
-        executeBranch("training", prompts.training, TRAINING_AI_RESPONSE_SCHEMA),
-        executeBranch("nutrition", prompts.nutrition, NUTRITION_AI_RESPONSE_SCHEMA),
-      ]);
+      let trainingRes: { diag: AIPartDiagnostics; rawText?: string };
+      let block1Res: { diag: AIPartDiagnostics; rawText?: string } | undefined;
+      let block2Res: { diag: AIPartDiagnostics; rawText?: string } | undefined;
+      let nutritionRes: { diag: AIPartDiagnostics; rawText?: string };
+
+      if (isSegmented && prompts.trainingBlocks) {
+        const [r1, r2, rNut] = await Promise.all([
+          executeBranch(
+            "training_block_1",
+            prompts.trainingBlocks.block1,
+            TRAINING_AI_RESPONSE_SCHEMA
+          ),
+          executeBranch(
+            "training_block_2",
+            prompts.trainingBlocks.block2,
+            TRAINING_CONTINUATION_AI_RESPONSE_SCHEMA
+          ),
+          executeBranch("nutrition", prompts.nutrition, NUTRITION_AI_RESPONSE_SCHEMA),
+        ]);
+        block1Res = r1;
+        block2Res = r2;
+        nutritionRes = rNut;
+        trainingRes = {
+          diag: mergeTrainingDiagnostics(r1.diag, r2.diag),
+          rawText: r1.rawText,
+        };
+      } else {
+        const [rTr, rNut] = await Promise.all([
+          executeBranch("training", prompts.training, TRAINING_AI_RESPONSE_SCHEMA),
+          executeBranch("nutrition", prompts.nutrition, NUTRITION_AI_RESPONSE_SCHEMA),
+        ]);
+        trainingRes = rTr;
+        nutritionRes = rNut;
+      }
 
       const totalElapsedMs = Math.max(0, nowFn() - operationStart);
       const totalPromptTokens =
@@ -1597,24 +1763,36 @@ export class GeminiAIPlanningProvider implements AIPlanningProvider {
         partes: {
           training: trainingRes.diag,
           nutrition: nutritionRes.diag,
+          ...(block1Res && block2Res
+            ? {
+                trainingBlock1: block1Res.diag,
+                trainingBlock2: block2Res.diag,
+              }
+            : {}),
         },
       };
 
-      if (
-        trainingRes.diag.success &&
-        nutritionRes.diag.success &&
-        trainingRes.rawText &&
-        nutritionRes.rawText
-      ) {
+      const trainingReady = isSegmented
+        ? Boolean(
+            trainingRes.diag.success &&
+              block1Res?.rawText &&
+              block2Res?.rawText
+          )
+        : Boolean(trainingRes.diag.success && trainingRes.rawText);
+
+      if (trainingReady && nutritionRes.diag.success && nutritionRes.rawText) {
         return {
           success: true,
           trainingRawText: trainingRes.rawText,
+          ...(block1Res && block2Res
+            ? {
+                trainingBlock1RawText: block1Res.rawText,
+                trainingBlock2RawText: block2Res.rawText,
+              }
+            : {}),
           nutritionRawText: nutritionRes.rawText,
           metrics: combinedMetrics,
-          partes: {
-            training: trainingRes.diag,
-            nutrition: nutritionRes.diag,
-          },
+          partes: combinedMetrics.partes!,
         };
       }
 
@@ -1648,12 +1826,15 @@ export class GeminiAIPlanningProvider implements AIPlanningProvider {
       return {
         success: false,
         trainingRawText: trainingRes.rawText,
+        ...(block1Res && block2Res
+          ? {
+              trainingBlock1RawText: block1Res.rawText,
+              trainingBlock2RawText: block2Res.rawText,
+            }
+          : {}),
         nutritionRawText: nutritionRes.rawText,
         metrics: combinedMetrics,
-        partes: {
-          training: trainingRes.diag,
-          nutrition: nutritionRes.diag,
-        },
+        partes: combinedMetrics.partes!,
         errorCode: resolvedErrorCode,
         error: resolvedError,
         isTimeout: resolvedIsTimeout,
