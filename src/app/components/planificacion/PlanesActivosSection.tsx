@@ -29,6 +29,8 @@ import {
   exportarPlanCompletoPDF,
 } from "@/app/actions/planes-export";
 
+import type { ProposalViewerRole } from "@/lib/proposal-presenter";
+
 interface Props {
   socioId: string;
   socioNombre: string;
@@ -44,6 +46,8 @@ interface Props {
   timelineEvents?: any[];
   onViewPlan: (plan: any, tipo: "entrenamiento" | "alimentacion") => void;
   onRefresh?: () => void;
+  canManage?: boolean;
+  viewerRole?: ProposalViewerRole;
 }
 
 export default function PlanesActivosSection({
@@ -55,6 +59,8 @@ export default function PlanesActivosSection({
   timelineEvents = [],
   onViewPlan,
   onRefresh,
+  canManage = false,
+  viewerRole = "socio",
 }: Props) {
   const [showHistory, setShowHistory] = useState(false);
   const [showTimeline, setShowTimeline] = useState(false);
@@ -159,22 +165,29 @@ export default function PlanesActivosSection({
       <MedidasFisicasSummaryCard socioId={socioId} ultimaMedida={ultimaMedida} />
 
       {/* Encabezado y controles */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h4 className="text-base font-black flex items-center gap-2">
-            <CheckCircle2 className="w-5 h-5 text-success" />
-            Planes Activos y Operación Real del Socio
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h4 className="text-sm sm:text-base font-black flex items-center gap-2 break-words">
+            <CheckCircle2 className="w-5 h-5 text-success shrink-0" />
+            <span>
+              {viewerRole === "trainer"
+                ? "Planes Activos y Operación Real del Socio"
+                : "Mi Programa Vigente"}
+            </span>
           </h4>
-          <p className="text-xs opacity-70">
-            Consulta operativa diaria, control de niveles, personalización de recetas e historial.
+          <p className="text-xs opacity-70 break-words">
+            {viewerRole === "trainer"
+              ? "Consulta operativa diaria, control de niveles, personalización de recetas e historial."
+              : "Tu rutina de entrenamiento asignada y guía nutricional vigente."}
           </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
           {(activeEntr || activeAlim) && (
             <button
+              type="button"
               onClick={handleExportCompleto}
               disabled={isExporting === "completo"}
-              className="btn btn-primary btn-xs gap-1.5 shadow-sm text-white rounded-xl"
+              className="btn btn-primary btn-xs min-h-[36px] gap-1.5 shadow-sm text-white rounded-xl"
               title="Exportar Plan Personalizado Completo (PDF)"
             >
               {isExporting === "completo" ? (
@@ -185,19 +198,21 @@ export default function PlanesActivosSection({
               Exportar Plan Completo
             </button>
           )}
-          {timelineEvents.length > 0 && (
+          {viewerRole === "trainer" && timelineEvents.length > 0 && (
             <button
+              type="button"
               onClick={() => setShowTimeline(!showTimeline)}
-              className="btn btn-ghost btn-xs gap-1.5 text-secondary"
+              className="btn btn-ghost btn-xs min-h-[36px] gap-1.5 text-secondary"
             >
               <History className="w-3.5 h-3.5" />
               {showTimeline ? "Ocultar Timeline" : `Timeline (${timelineEvents.length})`}
             </button>
           )}
-          {(allEntr.length > 1 || allAlim.length > 1) && (
+          {viewerRole === "trainer" && (allEntr.length > 1 || allAlim.length > 1) && (
             <button
+              type="button"
               onClick={() => setShowHistory(!showHistory)}
-              className="btn btn-ghost btn-xs gap-1.5 text-primary"
+              className="btn btn-ghost btn-xs min-h-[36px] gap-1.5 text-primary"
             >
               <Layers className="w-3.5 h-3.5" />
               {showHistory ? "Ocultar Versiones" : `Versiones (${allEntr.length + allAlim.length})`}
@@ -254,7 +269,9 @@ export default function PlanesActivosSection({
                     <strong className="text-base-content">{activeEntr.frecuenciaSemanal || 3} días/sem</strong>
                   </div>
                   <div>
-                    <span className="opacity-60 block">Nivel Actual (1-6):</span>
+                    <span className="opacity-60 block">
+                      {viewerRole === "trainer" ? "Nivel Actual (1-6):" : "Nivel Asignado:"}
+                    </span>
                     <strong className="text-primary font-bold">Nivel {activeEntr.nivelActual || 1}</strong>
                   </div>
                   <div>
@@ -290,18 +307,22 @@ export default function PlanesActivosSection({
 
           {activeEntr && (
             <div className="space-y-2 mt-4">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {canManage && viewerRole === "trainer" && (
+                  <button
+                    type="button"
+                    onClick={() => setLevelModalOpen(true)}
+                    className="btn btn-outline btn-primary btn-xs min-h-[36px] flex-1 gap-1 text-[11px] rounded-xl"
+                  >
+                    <Layers className="w-3.5 h-3.5" />
+                    Cambiar Nivel ({activeEntr.nivelActual})
+                  </button>
+                )}
                 <button
-                  onClick={() => setLevelModalOpen(true)}
-                  className="btn btn-outline btn-primary btn-xs flex-1 gap-1 text-[11px] rounded-xl"
-                >
-                  <Layers className="w-3.5 h-3.5" />
-                  Cambiar Nivel ({activeEntr.nivelActual})
-                </button>
-                <button
+                  type="button"
                   onClick={() => handleExportEntrenamiento(activeEntr.id)}
                   disabled={isExporting === "entrenamiento"}
-                  className="btn btn-outline btn-secondary btn-xs gap-1 text-[11px] rounded-xl"
+                  className="btn btn-outline btn-secondary btn-xs min-h-[36px] gap-1 text-[11px] rounded-xl"
                   title="Exportar PDF de Entrenamiento"
                 >
                   {isExporting === "entrenamiento" ? (
@@ -311,21 +332,27 @@ export default function PlanesActivosSection({
                   )}
                   Exportar PDF
                 </button>
-                <button
-                  onClick={() => handleOpenCloseModal(activeEntr.id, "entrenamiento", activeEntr.titulo)}
-                  className="btn btn-ghost btn-xs text-error gap-1 text-[11px] rounded-xl hover:bg-error/10"
-                >
-                  <Archive className="w-3.5 h-3.5" />
-                  Cerrar
-                </button>
+                {canManage && viewerRole === "trainer" && (
+                  <button
+                    type="button"
+                    onClick={() => handleOpenCloseModal(activeEntr.id, "entrenamiento", activeEntr.titulo)}
+                    className="btn btn-ghost btn-xs min-h-[36px] text-error gap-1 text-[11px] rounded-xl hover:bg-error/10"
+                  >
+                    <Archive className="w-3.5 h-3.5" />
+                    Cerrar
+                  </button>
+                )}
               </div>
 
               <button
+                type="button"
                 onClick={() => onViewPlan(activeEntr, "entrenamiento")}
-                className="btn btn-primary btn-sm w-full gap-1.5 rounded-xl"
+                className="btn btn-primary btn-sm min-h-[44px] w-full gap-1.5 rounded-xl"
               >
                 <Eye className="w-4 h-4" />
-                Consultar Plan Completo (6 Niveles)
+                {viewerRole === "trainer"
+                  ? "Consultar Planificación (6 Niveles)"
+                  : "Consultar Mi Rutina Vigente"}
               </button>
             </div>
           )}
@@ -370,7 +397,9 @@ export default function PlanesActivosSection({
                 <div className="grid grid-cols-2 gap-2 bg-base-200/50 p-2.5 rounded-xl text-[11px]">
                   <div>
                     <span className="opacity-60 block">Recetas Disponibles:</span>
-                    <strong className="text-success font-bold">{activeAlim.contenido?.recetasSugeridas?.length || 20}+ recetas</strong>
+                    <strong className="text-success font-bold">
+                      {activeAlim.contenido?.recetas?.length || activeAlim.contenido?.recetasSugeridas?.length || 0} recetas
+                    </strong>
                   </div>
                   <div>
                     <span className="opacity-60 block">Hidratación:</span>
@@ -408,11 +437,12 @@ export default function PlanesActivosSection({
 
           {activeAlim && (
             <div className="space-y-2 mt-4">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <button
+                  type="button"
                   onClick={() => handleExportAlimentacion(activeAlim.id)}
                   disabled={isExporting === "alimentacion"}
-                  className="btn btn-outline btn-success btn-xs gap-1 text-[11px] rounded-xl"
+                  className="btn btn-outline btn-success btn-xs min-h-[36px] gap-1 text-[11px] rounded-xl"
                   title="Exportar PDF de Alimentación"
                 >
                   {isExporting === "alimentacion" ? (
@@ -423,21 +453,25 @@ export default function PlanesActivosSection({
                   Exportar PDF Nutricional
                 </button>
 
-                <button
-                  onClick={() => handleOpenCloseModal(activeAlim.id, "alimentacion", activeAlim.titulo)}
-                  className="btn btn-ghost btn-xs text-error gap-1 text-[11px] rounded-xl hover:bg-error/10"
-                >
-                  <Archive className="w-3.5 h-3.5" />
-                  Cerrar Plan
-                </button>
+                {canManage && viewerRole === "trainer" && (
+                  <button
+                    type="button"
+                    onClick={() => handleOpenCloseModal(activeAlim.id, "alimentacion", activeAlim.titulo)}
+                    className="btn btn-ghost btn-xs min-h-[36px] text-error gap-1 text-[11px] rounded-xl hover:bg-error/10"
+                  >
+                    <Archive className="w-3.5 h-3.5" />
+                    Cerrar Plan
+                  </button>
+                )}
               </div>
 
               <button
+                type="button"
                 onClick={() => onViewPlan(activeAlim, "alimentacion")}
-                className="btn btn-success btn-sm w-full gap-1.5 text-white rounded-xl"
+                className="btn btn-success btn-sm min-h-[44px] w-full gap-1.5 text-white rounded-xl"
               >
                 <Eye className="w-4 h-4" />
-                Consultar Plan Alimentario (20+ Recetas)
+                Consultar Plan Alimentario
               </button>
             </div>
           )}
@@ -530,8 +564,8 @@ export default function PlanesActivosSection({
         </div>
       )}
 
-      {/* Modal Cambio de Nivel */}
-      {activeEntr && (
+      {/* Modal Cambio de Nivel (solo entrenador autorizado) */}
+      {canManage && viewerRole === "trainer" && activeEntr && (
         <LevelChangeModal
           planId={activeEntr.id}
           nivelActual={activeEntr.nivelActual || 1}
@@ -542,8 +576,8 @@ export default function PlanesActivosSection({
         />
       )}
 
-      {/* Modal Cierre de Plan */}
-      {closeTarget && (
+      {/* Modal Cierre de Plan (solo entrenador autorizado) */}
+      {canManage && viewerRole === "trainer" && closeTarget && (
         <ClosePlanModal
           planId={closeTarget.id}
           tipo={closeTarget.tipo}

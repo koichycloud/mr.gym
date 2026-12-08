@@ -11,6 +11,10 @@ import {
   validateProfileEditDraft,
 } from "@/lib/evaluacion-modal";
 import {
+  canManagePlanning,
+  resolveProposalViewerRole,
+} from "@/lib/proposal-presenter";
+import {
   Dumbbell,
   Clock,
   Apple,
@@ -81,6 +85,7 @@ interface Props {
   };
   permissions?: string[];
   isAdmin?: boolean;
+  userRole?: string | null;
   onSwitchTab?: (tab: string) => void;
 }
 
@@ -115,16 +120,13 @@ export default function PlanificacionTab({
   socio,
   permissions = [],
   isAdmin = false,
+  userRole = null,
   onSwitchTab,
 }: Props) {
   const [isPending, startTransition] = useTransition();
 
-  const canManage =
-    isAdmin ||
-    permissions.includes("PLANES_PERSONALIZADOS_GESTIONAR") ||
-    permissions.includes("ADMIN") ||
-    permissions.includes("SUPERADMIN") ||
-    permissions.length === 0;
+  const canManage = canManagePlanning({ userRole, permissions, isAdmin });
+  const viewerRole = resolveProposalViewerRole({ userRole, permissions, isAdmin });
 
   // Estado de navegación: "hub" | "entrenamiento" | "nutricion" | "horario"
   const [viewMode, setViewMode] = useState<"hub" | "entrenamiento" | "nutricion" | "horario">("hub");
@@ -1294,8 +1296,11 @@ export default function PlanificacionTab({
           </div>
           <RutinasDetalleSection
             socioId={socio.id}
-            onOpenGenerateIA={handleGenerateIA}
+            onOpenGenerateIA={canManage ? handleGenerateIA : undefined}
             generatingIA={generatingIA}
+            viewerRole={viewerRole}
+            canManage={canManage}
+            perfilActivo={activeProfile}
           />
         </div>
       )}
@@ -1315,8 +1320,11 @@ export default function PlanificacionTab({
           </div>
           <RecetasDetalleSection
             socioId={socio.id}
-            onOpenGenerateIA={handleGenerateIA}
+            onOpenGenerateIA={canManage ? handleGenerateIA : undefined}
             generatingIA={generatingIA}
+            viewerRole={viewerRole}
+            canManage={canManage}
+            perfilActivo={activeProfile}
           />
         </div>
       )}
@@ -1437,6 +1445,16 @@ export default function PlanificacionTab({
           onReject={(gen) => setGeneracionToReject(gen)}
           onArchive={(genId) => handleArchive(genId)}
           canManage={canManage}
+          viewerRole={viewerRole}
+          userRole={userRole}
+          permissions={permissions}
+          isAdmin={isAdmin}
+          socioInfo={{
+            id: socio.id,
+            nombres: socio.nombres,
+            apellidos: socio.apellidos,
+            codigo: socio.codigo,
+          }}
         />
       )}
 
@@ -1457,39 +1475,66 @@ export default function PlanificacionTab({
       )}
 
       {/* MODAL LISTA DE PROPUESTAS IA */}
-      {showProposalsModal && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-base-100 border border-base-200 rounded-2xl w-full max-w-2xl max-h-[85vh] overflow-hidden flex flex-col shadow-2xl animate-in fade-in zoom-in-95">
-            <div className="flex justify-between items-center p-5 border-b border-base-200 bg-base-200/50">
-              <h3 className="text-lg font-bold flex items-center gap-2">
+      {showProposalsModal && canManage && (
+        <div
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowProposalsModal(false);
+          }}
+          className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-base-100 border border-base-200 rounded-t-2xl sm:rounded-2xl w-full sm:max-w-2xl max-h-[90dvh] sm:max-h-[85vh] overflow-hidden flex flex-col shadow-2xl animate-in fade-in zoom-in-95"
+          >
+            <div className="flex justify-between items-center p-4 sm:p-5 border-b border-base-200 bg-base-200/50">
+              <h3 className="text-base sm:text-lg font-bold flex items-center gap-2">
                 <Sparkles className="w-5 h-5 text-primary" />
                 Historial de Propuestas IA
               </h3>
-              <button onClick={() => setShowProposalsModal(false)} className="btn btn-ghost btn-circle btn-sm">
+              <button
+                type="button"
+                onClick={() => setShowProposalsModal(false)}
+                className="btn btn-ghost btn-circle btn-sm min-h-[40px] min-w-[40px]"
+                aria-label="Cerrar historial de propuestas"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="p-5 overflow-y-auto space-y-3">
+            <div className="p-4 sm:p-5 overflow-y-auto space-y-3 flex-1 min-h-0">
               {generaciones.length === 0 ? (
                 <p className="text-center text-xs opacity-60 py-6">No hay propuestas generadas.</p>
               ) : (
                 generaciones.map((gen) => (
                   <div
                     key={gen.id}
-                    className="p-4 bg-base-200/50 rounded-xl border border-base-200 flex items-center justify-between gap-3 text-xs"
+                    className="p-3.5 sm:p-4 bg-base-200/50 rounded-xl border border-base-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
                   >
-                    <div>
-                      <div className="flex items-center gap-2">
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="font-bold">Propuesta #{gen.numeroGeneracion}</span>
-                        <span className={`badge badge-xs ${gen.estado === "APROBADO" ? "badge-success text-white" : gen.estado === "RECHAZADO" ? "badge-error text-white" : "badge-warning"}`}>
+                        <span
+                          className={`badge badge-xs ${
+                            gen.estado === "APROBADO"
+                              ? "badge-success text-white"
+                              : gen.estado === "RECHAZADO"
+                              ? "badge-error text-white"
+                              : "badge-warning"
+                          }`}
+                        >
                           {gen.estado}
                         </span>
+                        {gen.requiresHumanReview && (
+                          <span className="badge badge-error badge-outline badge-xs font-bold">
+                            Revisión Requerida
+                          </span>
+                        )}
                       </div>
-                      <span className="opacity-60 text-[11px]">
+                      <span className="opacity-65 text-[11px] block">
                         Fecha: {safeFormatDate(gen.createdAt)}
                       </span>
                     </div>
                     <button
+                      type="button"
                       onClick={async () => {
                         const detailRes = await obtenerGeneracionPorId(gen.id);
                         if (detailRes.success && detailRes.data) {
@@ -1497,16 +1542,20 @@ export default function PlanificacionTab({
                           setShowProposalsModal(false);
                         }
                       }}
-                      className="btn btn-primary btn-xs gap-1"
+                      className="btn btn-primary btn-xs min-h-[40px] px-3 gap-1.5 w-full sm:w-auto"
                     >
-                      <Eye className="w-3.5 h-3.5" /> Ver Detalle
+                      <Eye className="w-3.5 h-3.5" /> Ver Propuesta
                     </button>
                   </div>
                 ))
               )}
             </div>
-            <div className="p-4 border-t border-base-200 flex justify-end">
-              <button onClick={() => setShowProposalsModal(false)} className="btn btn-ghost btn-sm">
+            <div className="p-3 sm:p-4 border-t border-base-200 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setShowProposalsModal(false)}
+                className="btn btn-ghost btn-sm min-h-[40px]"
+              >
                 Cerrar
               </button>
             </div>
