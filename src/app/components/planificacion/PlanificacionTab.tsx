@@ -1,8 +1,15 @@
 "use client";
 
-import { useState, useEffect, useTransition, useRef } from "react";
+import { useState, useEffect, useTransition, useRef, useCallback } from "react";
 import { format, differenceInYears } from "date-fns";
 import { toast } from "sonner";
+import {
+  ProfileFormData,
+  EvaluacionModalMode,
+  createDefaultProfileFormData,
+  buildProfileFormDataFromActiveProfile,
+  validateProfileEditDraft,
+} from "@/lib/evaluacion-modal";
 import {
   Dumbbell,
   Clock,
@@ -146,6 +153,8 @@ export default function PlanificacionTab({
   const [generacionToReject, setGeneracionToReject] = useState<any | null>(null);
   const [showProposalsModal, setShowProposalsModal] = useState(false);
   const [showEvaluacionModal, setShowEvaluacionModal] = useState(false);
+  const [evaluacionModalMode, setEvaluacionModalMode] = useState<EvaluacionModalMode>("view");
+  const [editValidationError, setEditValidationError] = useState<string | null>(null);
 
   // Modales de Perfil
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -154,36 +163,9 @@ export default function PlanificacionTab({
   const [showCloseModal, setShowCloseModal] = useState(false);
 
   // Formulario inicial de perfil
-  const defaultFormData = {
-    socioId: socio.id,
-    entrenadorId: "",
-    asignacionId: "",
-    fechaInicio: new Date().toISOString().split("T")[0],
-    objetivoPrincipal: "HIPERTROFIA",
-    objetivoSecundario: "",
-    nivel: "PRINCIPIANTE",
-    tiempoEntrenando: "",
-    experienciaPrevia: "",
-    capacidadCardiovascular: "MEDIA",
-    capacidadFuerza: "MEDIA",
-    equipamientoDisponible: "GIMNASIO_COMPLETO",
-    diasPorSemana: 3,
-    diasPreferidos: ["LUNES", "MIERCOLES", "VIERNES"],
-    duracionMinutos: 60,
-    horarioPreferido: "TARDE",
-    tipoEntrenamiento: "Fuerza / Hipertrofia",
-    ejerciciosEvitados: "",
-    lesionesReportadas: "",
-    preferenciaAlimenticia: "OMNIVORO",
-    alergiasDeclaradas: "",
-    alimentosEvitados: "",
-    numeroComidasDia: 3,
-    consumoAguaLitros: 2.5,
-    observaciones: "",
-    motivoVersionado: "",
-  };
+  const defaultFormData: ProfileFormData = createDefaultProfileFormData(socio.id);
 
-  const [formData, setFormData] = useState(defaultFormData);
+  const [formData, setFormData] = useState<ProfileFormData>(defaultFormData);
   const [closeDate, setCloseDate] = useState(new Date().toISOString().split("T")[0]);
 
   // Cargar datos principales
@@ -273,12 +255,54 @@ export default function PlanificacionTab({
     }
   };
 
+  const handleCloseEvaluacionModal = useCallback(() => {
+    setShowEvaluacionModal(false);
+    setEvaluacionModalMode("view");
+    setEditValidationError(null);
+  }, []);
+
+  useEffect(() => {
+    if (
+      !showEvaluacionModal &&
+      !showCreateModal &&
+      !showVersionModal &&
+      !showEditModal &&
+      !showCloseModal &&
+      !showProposalsModal
+    ) {
+      return;
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (showEvaluacionModal) handleCloseEvaluacionModal();
+      if (showCreateModal) setShowCreateModal(false);
+      if (showVersionModal) setShowVersionModal(false);
+      if (showEditModal) {
+        setShowEditModal(false);
+        setEditValidationError(null);
+      }
+      if (showCloseModal) setShowCloseModal(false);
+      if (showProposalsModal) setShowProposalsModal(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    showEvaluacionModal,
+    showCreateModal,
+    showVersionModal,
+    showEditModal,
+    showCloseModal,
+    showProposalsModal,
+    handleCloseEvaluacionModal,
+  ]);
+
   // Handlers de Modales de Perfil
   const handleOpenCreate = () => {
     const defaultTrainerId = assignment?.entrenadorId || (trainers[0]?.id || "");
     const defaultAssignId = assignment?.id || "";
+    setEditValidationError(null);
     setFormData({
-      ...defaultFormData,
+      ...createDefaultProfileFormData(socio.id),
       entrenadorId: defaultTrainerId,
       asignacionId: defaultAssignId,
       fechaInicio: new Date().toISOString().split("T")[0],
@@ -288,68 +312,42 @@ export default function PlanificacionTab({
 
   const handleOpenVersion = () => {
     if (!activeProfile) return;
-    setFormData({
-      socioId: socio.id,
-      entrenadorId: activeProfile.entrenadorId || (assignment?.entrenadorId || trainers[0]?.id || ""),
-      asignacionId: activeProfile.asignacionId || (assignment?.id || ""),
-      fechaInicio: new Date().toISOString().split("T")[0],
-      objetivoPrincipal: activeProfile.objetivoPrincipal,
-      objetivoSecundario: activeProfile.objetivoSecundario || "",
-      nivel: activeProfile.nivel,
-      tiempoEntrenando: activeProfile.tiempoEntrenando || "",
-      experienciaPrevia: activeProfile.experienciaPrevia || "",
-      capacidadCardiovascular: (activeProfile as any).capacidadCardiovascular || "MEDIA",
-      capacidadFuerza: (activeProfile as any).capacidadFuerza || "MEDIA",
-      equipamientoDisponible: (activeProfile as any).equipamientoDisponible || "GIMNASIO_COMPLETO",
-      diasPorSemana: activeProfile.diasPorSemana,
-      diasPreferidos: Array.isArray(activeProfile.diasPreferidos) ? activeProfile.diasPreferidos : [],
-      duracionMinutos: activeProfile.duracionMinutos,
-      horarioPreferido: activeProfile.horarioPreferido || "TARDE",
-      tipoEntrenamiento: activeProfile.tipoEntrenamiento || "",
-      ejerciciosEvitados: activeProfile.ejerciciosEvitados || "",
-      lesionesReportadas: activeProfile.lesionesReportadas || "",
-      preferenciaAlimenticia: activeProfile.preferenciaAlimenticia || "OMNIVORO",
-      alergiasDeclaradas: activeProfile.alergiasDeclaradas || "",
-      alimentosEvitados: activeProfile.alimentosEvitados || "",
-      numeroComidasDia: activeProfile.numeroComidasDia || 3,
-      consumoAguaLitros: activeProfile.consumoAguaLitros || 2.5,
-      observaciones: activeProfile.observaciones || "",
-      motivoVersionado: "",
-    });
+    setEditValidationError(null);
+    setFormData(
+      buildProfileFormDataFromActiveProfile(
+        activeProfile,
+        socio.id,
+        assignment,
+        trainers,
+        true
+      )
+    );
     setShowVersionModal(true);
   };
 
   const handleOpenEdit = () => {
     if (!activeProfile) return;
-    setFormData({
-      ...defaultFormData,
-      entrenadorId: activeProfile.entrenadorId,
-      asignacionId: activeProfile.asignacionId || "",
-      fechaInicio: activeProfile.fechaInicio.split("T")[0],
-      objetivoPrincipal: activeProfile.objetivoPrincipal,
-      objetivoSecundario: activeProfile.objetivoSecundario || "",
-      nivel: activeProfile.nivel,
-      tiempoEntrenando: activeProfile.tiempoEntrenando || "",
-      experienciaPrevia: activeProfile.experienciaPrevia || "",
-      capacidadCardiovascular: (activeProfile as any).capacidadCardiovascular || "MEDIA",
-      capacidadFuerza: (activeProfile as any).capacidadFuerza || "MEDIA",
-      equipamientoDisponible: (activeProfile as any).equipamientoDisponible || "GIMNASIO_COMPLETO",
-      diasPorSemana: activeProfile.diasPorSemana,
-      diasPreferidos: Array.isArray(activeProfile.diasPreferidos) ? activeProfile.diasPreferidos : [],
-      duracionMinutos: activeProfile.duracionMinutos,
-      horarioPreferido: activeProfile.horarioPreferido || "TARDE",
-      tipoEntrenamiento: activeProfile.tipoEntrenamiento || "",
-      ejerciciosEvitados: activeProfile.ejerciciosEvitados || "",
-      lesionesReportadas: activeProfile.lesionesReportadas || "",
-      preferenciaAlimenticia: activeProfile.preferenciaAlimenticia || "OMNIVORO",
-      alergiasDeclaradas: activeProfile.alergiasDeclaradas || "",
-      alimentosEvitados: activeProfile.alimentosEvitados || "",
-      numeroComidasDia: activeProfile.numeroComidasDia || 3,
-      consumoAguaLitros: activeProfile.consumoAguaLitros || 2.5,
-      observaciones: activeProfile.observaciones || "",
-      motivoVersionado: activeProfile.motivoVersionado || "",
-    });
-    setShowEditModal(true);
+    setEditValidationError(null);
+    setFormData(
+      buildProfileFormDataFromActiveProfile(
+        activeProfile,
+        socio.id,
+        assignment,
+        trainers,
+        false
+      )
+    );
+    if (showEvaluacionModal) {
+      // Mantener abierto y estable el modal de evaluación cambiando únicamente al modo edición
+      setEvaluacionModalMode("edit");
+    } else {
+      setShowEditModal(true);
+    }
+  };
+
+  const handleCancelInlineEdit = () => {
+    setEditValidationError(null);
+    setEvaluacionModalMode("view");
   };
 
   const handleCreateSubmit = async (e: React.FormEvent) => {
@@ -408,8 +406,17 @@ export default function PlanificacionTab({
 
   const handleEditSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    e.stopPropagation();
     if (!activeProfile) return;
 
+    const validation = validateProfileEditDraft(activeProfile.id, formData);
+    if (!validation.valid) {
+      setEditValidationError(validation.error);
+      toast.error(validation.error);
+      return;
+    }
+
+    setEditValidationError(null);
     startTransition(async () => {
       const res = await updatePlanningProfile({
         id: activeProfile.id,
@@ -418,6 +425,9 @@ export default function PlanificacionTab({
         nivel: formData.nivel as any,
         tiempoEntrenando: formData.tiempoEntrenando,
         experienciaPrevia: formData.experienciaPrevia,
+        capacidadCardiovascular: formData.capacidadCardiovascular,
+        capacidadFuerza: formData.capacidadFuerza,
+        equipamientoDisponible: formData.equipamientoDisponible,
         diasPorSemana: Number(formData.diasPorSemana),
         diasPreferidos: formData.diasPreferidos as any,
         duracionMinutos: Number(formData.duracionMinutos),
@@ -435,10 +445,20 @@ export default function PlanificacionTab({
 
       if (res.success) {
         toast.success("Perfil actualizado correctamente.");
-        setShowEditModal(false);
+        if (res.perfil) {
+          setActiveProfile((prev: any) => ({ ...prev, ...res.perfil }));
+        }
+        setEditValidationError(null);
+        if (showEvaluacionModal) {
+          setEvaluacionModalMode("view");
+        } else {
+          setShowEditModal(false);
+        }
         await loadData();
       } else {
-        toast.error(res.error || "No se pudo actualizar el perfil.");
+        const errMsg = res.error || "No se pudo actualizar el perfil.";
+        setEditValidationError(errMsg);
+        toast.error(errMsg);
       }
     });
   };
@@ -595,6 +615,409 @@ export default function PlanificacionTab({
     }
   };
 
+  const renderProfileForm = ({
+    mode,
+    onCancel,
+  }: {
+    mode: "create" | "version" | "edit";
+    onCancel: () => void;
+  }) => {
+    const isEditMode = mode === "edit";
+    const isVersionMode = mode === "version";
+    const onSubmitHandler =
+      mode === "create"
+        ? handleCreateSubmit
+        : isVersionMode
+        ? handleVersionSubmit
+        : handleEditSubmit;
+
+    return (
+      <form
+        noValidate={isEditMode}
+        onSubmit={onSubmitHandler}
+        onClick={(e) => e.stopPropagation()}
+        className={isEditMode ? "space-y-6 text-xs" : "p-5 overflow-y-auto space-y-6 text-xs"}
+        data-testid={`profile-form-${mode}`}
+      >
+        {isEditMode && editValidationError && (
+          <div
+            role="alert"
+            data-testid="evaluacion-edit-error"
+            className="p-3 bg-error/10 border border-error/40 text-error rounded-xl flex items-center gap-2 font-semibold"
+          >
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>{editValidationError}</span>
+          </div>
+        )}
+
+        {isVersionMode && (
+          <div className="p-3.5 bg-primary/10 border border-primary/30 rounded-xl space-y-2">
+            <div className="flex items-center gap-2 font-bold text-primary text-sm">
+              <ArrowRightLeft className="w-4 h-4" /> Versionado Secuencial
+            </div>
+            <p className="opacity-80 text-xs">
+              Al crear una nueva versión, el perfil actual (v{activeProfile?.version}) pasará automáticamente al historial como versión de solo lectura.
+            </p>
+            <div>
+              <label className="block font-bold mb-1">
+                Motivo del Versionado <span className="text-error">*</span>
+              </label>
+              <input
+                required
+                type="text"
+                placeholder="Ej. Reevaluación trimestral / Cambio de objetivo a hipertrofia"
+                value={formData.motivoVersionado}
+                onChange={(e) => setFormData({ ...formData, motivoVersionado: e.target.value })}
+                className="input input-bordered input-sm w-full"
+              />
+            </div>
+          </div>
+        )}
+
+        {/* SECCIÓN 1: DATOS DE OBJETIVO Y ENTRENADOR */}
+        <div className="space-y-3">
+          <h4 className="font-bold text-primary text-sm uppercase tracking-wider">
+            1. Objetivos y Nivel
+          </h4>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {!isEditMode && (
+              <div>
+                <label className="block font-semibold mb-1">
+                  Entrenador Responsable <span className="text-error">*</span>
+                </label>
+                <select
+                  required
+                  value={formData.entrenadorId}
+                  onChange={(e) => setFormData({ ...formData, entrenadorId: e.target.value })}
+                  className="select select-bordered select-sm w-full"
+                >
+                  <option value="">-- Seleccionar Entrenador --</option>
+                  {trainers.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.nombres} {t.apellidos} ({t.rol})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <div>
+              <label className="block font-semibold mb-1">
+                Objetivo Principal <span className="text-error">*</span>
+              </label>
+              <select
+                required
+                value={formData.objetivoPrincipal}
+                onChange={(e) => setFormData({ ...formData, objetivoPrincipal: e.target.value })}
+                className="select select-bordered select-sm w-full"
+              >
+                {OBJETIVOS.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block font-semibold mb-1">
+                Nivel Atlético <span className="text-error">*</span>
+              </label>
+              <select
+                required
+                value={formData.nivel}
+                onChange={(e) => setFormData({ ...formData, nivel: e.target.value })}
+                className="select select-bordered select-sm w-full"
+              >
+                {NIVELES.map((n) => (
+                  <option key={n.value} value={n.value}>
+                    {n.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block font-semibold mb-1">Fecha de Inicio del Perfil</label>
+              <input
+                type="date"
+                required={!isEditMode}
+                disabled={isEditMode}
+                value={formData.fechaInicio}
+                onChange={(e) => setFormData({ ...formData, fechaInicio: e.target.value })}
+                className="input input-bordered input-sm w-full disabled:opacity-70"
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="block font-semibold mb-1">Objetivo Específico / Secundario</label>
+              <input
+                type="text"
+                placeholder="Ej. Mejorar sentadilla, tonificar abdomen, ganar 2kg masa magra"
+                value={formData.objetivoSecundario}
+                onChange={(e) => setFormData({ ...formData, objetivoSecundario: e.target.value })}
+                className="input input-bordered input-sm w-full"
+              />
+            </div>
+
+            <div>
+              <label className="block font-semibold mb-1">Tiempo Entrenando</label>
+              <input
+                type="text"
+                placeholder="Ej. 6 meses, 1 año, Primera vez"
+                value={formData.tiempoEntrenando}
+                onChange={(e) => setFormData({ ...formData, tiempoEntrenando: e.target.value })}
+                className="input input-bordered input-sm w-full"
+              />
+            </div>
+
+            <div>
+              <label className="block font-semibold mb-1">Experiencia Previa en Deportes/Gimnasio</label>
+              <input
+                type="text"
+                placeholder="Ej. Fútbol amateur, natación, crossfit previo"
+                value={formData.experienciaPrevia}
+                onChange={(e) => setFormData({ ...formData, experienciaPrevia: e.target.value })}
+                className="input input-bordered input-sm w-full"
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* SECCIÓN 2: DISPONIBILIDAD */}
+        <div className="space-y-3">
+          <h4 className="font-bold text-primary text-sm uppercase tracking-wider">
+            2. Disponibilidad y Horarios
+          </h4>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="block font-semibold mb-1">Días por Semana (Frecuencia)</label>
+              <input
+                type="number"
+                min={1}
+                max={7}
+                required
+                value={formData.diasPorSemana}
+                onChange={(e) => {
+                  const n = e.target.valueAsNumber;
+                  setFormData({ ...formData, diasPorSemana: Number.isNaN(n) ? 0 : n });
+                }}
+                className="input input-bordered input-sm w-full"
+              />
+            </div>
+
+            <div>
+              <label className="block font-semibold mb-1">Duración por Sesión (Minutos)</label>
+              <input
+                type="number"
+                min={15}
+                max={240}
+                required
+                value={formData.duracionMinutos}
+                onChange={(e) => {
+                  const n = e.target.valueAsNumber;
+                  setFormData({ ...formData, duracionMinutos: Number.isNaN(n) ? 0 : n });
+                }}
+                className="input input-bordered input-sm w-full"
+              />
+            </div>
+
+            <div>
+              <label className="block font-semibold mb-1">Turno / Horario Preferido</label>
+              <select
+                value={formData.horarioPreferido}
+                onChange={(e) => setFormData({ ...formData, horarioPreferido: e.target.value })}
+                className="select select-bordered select-sm w-full"
+              >
+                <option value="MAÑANA">Mañana (6:00 - 12:00)</option>
+                <option value="TARDE">Tarde (12:00 - 18:00)</option>
+                <option value="NOCHE">Noche (18:00 - 22:00)</option>
+                <option value="FLEXIBLE">Flexible / Rotativo</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label className="block font-semibold mb-1">Días Acordados para Entrenar</label>
+            <div className="flex flex-wrap gap-2 pt-1">
+              {DIAS_SEMANA.map((d) => {
+                const checked = (formData.diasPreferidos || []).includes(d.key);
+                return (
+                  <button
+                    type="button"
+                    key={d.key}
+                    onClick={() => handleToggleDay(d.key)}
+                    className={`btn btn-xs ${checked ? "btn-primary text-white" : "btn-ghost bg-base-200"}`}
+                  >
+                    {d.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* SECCIÓN 3: PREFERENCIAS Y SALUD */}
+        <div className="space-y-3">
+          <h4 className="font-bold text-primary text-sm uppercase tracking-wider">
+            3. Preferencias de Entrenamiento y Salud
+          </h4>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block font-semibold mb-1">Tipo de Entrenamiento Preferido</label>
+              <input
+                type="text"
+                placeholder="Ej. Pesas tradicionales, Funcional, Máquinas"
+                value={formData.tipoEntrenamiento}
+                onChange={(e) => setFormData({ ...formData, tipoEntrenamiento: e.target.value })}
+                className="input input-bordered input-sm w-full"
+              />
+            </div>
+
+            <div>
+              <label className="block font-semibold mb-1">Ejercicios Excluidos o Evitados</label>
+              <input
+                type="text"
+                placeholder="Ej. Sentadilla libre, Peso muerto, Saltos"
+                value={formData.ejerciciosEvitados}
+                onChange={(e) => setFormData({ ...formData, ejerciciosEvitados: e.target.value })}
+                className="input input-bordered input-sm w-full"
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="block font-semibold mb-1 text-warning">
+                Lesiones / Restricciones Físicas Declaradas
+              </label>
+              <textarea
+                rows={2}
+                placeholder="Ej. Hernia discal L5-S1 (evitar carga axial), condromalacia rotuliana..."
+                value={formData.lesionesReportadas}
+                onChange={(e) => setFormData({ ...formData, lesionesReportadas: e.target.value })}
+                className="textarea textarea-bordered textarea-warning w-full text-xs"
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* SECCIÓN 4: ALIMENTACIÓN */}
+        <div className="space-y-3">
+          <h4 className="font-bold text-primary text-sm uppercase tracking-wider">
+            4. Pautas y Hábitos Alimentarios
+          </h4>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="block font-semibold mb-1">Preferencia Alimenticia</label>
+              <select
+                value={formData.preferenciaAlimenticia}
+                onChange={(e) => setFormData({ ...formData, preferenciaAlimenticia: e.target.value })}
+                className="select select-bordered select-sm w-full"
+              >
+                <option value="OMNIVORO">Omnívoro</option>
+                <option value="VEGETARIANO">Vegetariano</option>
+                <option value="VEGANO">Vegano</option>
+                <option value="PESCETARIANO">Pescetariano</option>
+                <option value="KETO">Keto / Bajo en Carbohidratos</option>
+                <option value="OTRO">Otro</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block font-semibold mb-1">Comidas al Día</label>
+              <input
+                type="number"
+                min={1}
+                max={10}
+                value={formData.numeroComidasDia}
+                onChange={(e) => {
+                  const n = e.target.valueAsNumber;
+                  setFormData({ ...formData, numeroComidasDia: Number.isNaN(n) ? 0 : n });
+                }}
+                className="input input-bordered input-sm w-full"
+              />
+            </div>
+
+            <div>
+              <label className="block font-semibold mb-1">Consumo de Agua (Litros/día)</label>
+              <input
+                type="number"
+                step="0.1"
+                min={0}
+                max={20}
+                value={formData.consumoAguaLitros}
+                onChange={(e) => {
+                  const n = e.target.valueAsNumber;
+                  setFormData({ ...formData, consumoAguaLitros: Number.isNaN(n) ? 0 : n });
+                }}
+                className="input input-bordered input-sm w-full"
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="block font-semibold mb-1 text-error">Alergias o Intolerancias Alimentarias</label>
+              <input
+                type="text"
+                placeholder="Ej. Lactosa, Maní, Mariscos, Gluten"
+                value={formData.alergiasDeclaradas}
+                onChange={(e) => setFormData({ ...formData, alergiasDeclaradas: e.target.value })}
+                className="input input-bordered input-sm w-full"
+              />
+            </div>
+
+            <div>
+              <label className="block font-semibold mb-1">Alimentos Evitados por Gusto</label>
+              <input
+                type="text"
+                placeholder="Ej. Pescado azul, Brócoli"
+                value={formData.alimentosEvitados}
+                onChange={(e) => setFormData({ ...formData, alimentosEvitados: e.target.value })}
+                className="input input-bordered input-sm w-full"
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* SECCIÓN 5: OBSERVACIONES */}
+        <div className="space-y-2">
+          <h4 className="font-bold text-primary text-sm uppercase tracking-wider">
+            5. Observaciones del Entrenador
+          </h4>
+          <textarea
+            rows={2}
+            placeholder="Notas pedagógicas y recomendaciones del instructor..."
+            value={formData.observaciones}
+            onChange={(e) => setFormData({ ...formData, observaciones: e.target.value })}
+            className="textarea textarea-bordered w-full text-xs"
+          />
+        </div>
+
+        {/* Botones de acción */}
+        <div className="flex justify-end gap-2 pt-4 border-t border-base-200">
+          <button
+            type="button"
+            data-testid="btn-cancel-profile-form"
+            onClick={(e) => {
+              e.stopPropagation();
+              onCancel();
+            }}
+            className="btn btn-ghost btn-sm"
+          >
+            Cancelar
+          </button>
+          <button
+            type="submit"
+            disabled={isPending}
+            data-testid="btn-save-profile-form"
+            className="btn btn-primary btn-sm gap-2"
+          >
+            {isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
+            {isEditMode ? "Guardar Cambios" : "Guardar Perfil"}
+          </button>
+        </div>
+      </form>
+    );
+  };
+
   if (loading) {
     return (
       <div className="card bg-base-100 shadow-xl p-12 text-center flex flex-col items-center justify-center gap-3">
@@ -671,7 +1094,12 @@ export default function PlanificacionTab({
                       </button>
                     )}
                     <button
-                      onClick={() => setShowEvaluacionModal(true)}
+                      type="button"
+                      onClick={() => {
+                        setEvaluacionModalMode("view");
+                        setEditValidationError(null);
+                        setShowEvaluacionModal(true);
+                      }}
                       className="btn btn-outline btn-sm flex-1 md:flex-initial gap-1.5"
                       title="Ver o gestionar ficha técnica de evaluación"
                     >
@@ -918,46 +1346,82 @@ export default function PlanificacionTab({
       )}
 
       {/* ========================================================================= */}
-      {/* MODAL: EVALUACIÓN TÉCNICA DEL SOCIO (ACCESO SECUNDARIO DE GESTIÓN)        */}
+      {/* MODAL: EVALUACIÓN TÉCNICA DEL SOCIO (VISTA Y EDICIÓN SIN DESMONTAR)      */}
       {/* ========================================================================= */}
       {showEvaluacionModal && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-base-100 border border-base-200 rounded-2xl w-full max-w-4xl max-h-[90vh] overflow-hidden flex flex-col shadow-2xl animate-in fade-in zoom-in-95">
+        <div
+          data-testid="evaluacion-modal-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) handleCloseEvaluacionModal();
+          }}
+          className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+        >
+          <div
+            data-testid="evaluacion-modal-dialog"
+            onClick={(e) => e.stopPropagation()}
+            className="bg-base-100 border border-base-200 rounded-2xl w-full max-w-4xl max-h-[90vh] overflow-hidden flex flex-col shadow-2xl animate-in fade-in zoom-in-95"
+          >
             <div className="flex justify-between items-center p-5 border-b border-base-200 bg-base-200/50">
               <h3 className="text-lg font-bold flex items-center gap-2">
                 <ClipboardList className="w-5 h-5 text-primary" />
-                Ficha Técnica de Evaluación
+                {evaluacionModalMode === "edit"
+                  ? `Editar Evaluación Activa (v${activeProfile?.version || 1})`
+                  : "Ficha Técnica de Evaluación"}
               </h3>
-              <button onClick={() => setShowEvaluacionModal(false)} className="btn btn-ghost btn-circle btn-sm">
+              <button
+                type="button"
+                data-testid="btn-close-evaluacion-modal"
+                onClick={handleCloseEvaluacionModal}
+                className="btn btn-ghost btn-circle btn-sm"
+                aria-label="Cerrar evaluación"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
             <div className="p-5 overflow-y-auto space-y-4">
-              <EvaluacionPerfilSection
-                socio={socio}
-                activeProfile={activeProfile}
-                medidaActual={latestMeasure}
-                canManage={canManage}
-                onOpenCreate={handleOpenCreate}
-                onOpenEdit={() => {
-                  setShowEvaluacionModal(false);
-                  handleOpenEdit();
-                }}
-                onOpenNewVersion={() => {
-                  setShowEvaluacionModal(false);
-                  handleOpenVersion();
-                }}
-                onOpenCloseProfile={() => {
-                  setShowEvaluacionModal(false);
-                  setShowCloseModal(true);
-                }}
-              />
+              <div className={evaluacionModalMode === "edit" ? "hidden" : ""}>
+                <EvaluacionPerfilSection
+                  socio={socio}
+                  activeProfile={activeProfile}
+                  medidaActual={latestMeasure}
+                  canManage={canManage}
+                  onOpenCreate={() => {
+                    handleCloseEvaluacionModal();
+                    handleOpenCreate();
+                  }}
+                  onOpenEdit={handleOpenEdit}
+                  onOpenNewVersion={() => {
+                    handleCloseEvaluacionModal();
+                    handleOpenVersion();
+                  }}
+                  onOpenCloseProfile={() => {
+                    handleCloseEvaluacionModal();
+                    setShowCloseModal(true);
+                  }}
+                />
+              </div>
+
+              {evaluacionModalMode === "edit" && (
+                <div data-testid="evaluacion-inline-edit-panel">
+                  {renderProfileForm({
+                    mode: "edit",
+                    onCancel: handleCancelInlineEdit,
+                  })}
+                </div>
+              )}
             </div>
-            <div className="p-4 border-t border-base-200 flex justify-end">
-              <button onClick={() => setShowEvaluacionModal(false)} className="btn btn-ghost btn-sm">
-                Cerrar
-              </button>
-            </div>
+            {evaluacionModalMode === "view" && (
+              <div className="p-4 border-t border-base-200 flex justify-end">
+                <button
+                  type="button"
+                  data-testid="btn-footer-close-evaluacion"
+                  onClick={handleCloseEvaluacionModal}
+                  className="btn btn-ghost btn-sm"
+                >
+                  Cerrar
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1054,8 +1518,21 @@ export default function PlanificacionTab({
       {/* MODALES DE GESTIÓN DE PERFIL (CREAR / EDITAR / VERSIONAR / CERRAR)        */}
       {/* ========================================================================= */}
       {(showCreateModal || showVersionModal || showEditModal) && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-base-100 border border-base-200 rounded-2xl w-full max-w-3xl max-h-[90vh] overflow-hidden flex flex-col shadow-2xl animate-in fade-in zoom-in-95">
+        <div
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setShowCreateModal(false);
+              setShowVersionModal(false);
+              setShowEditModal(false);
+              setEditValidationError(null);
+            }
+          }}
+          className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-base-100 border border-base-200 rounded-2xl w-full max-w-3xl max-h-[90vh] overflow-hidden flex flex-col shadow-2xl animate-in fade-in zoom-in-95"
+          >
             {/* Modal Header */}
             <div className="flex justify-between items-center p-5 border-b border-base-200 bg-base-200/50">
               <h3 className="text-lg font-bold flex items-center gap-2">
@@ -1065,375 +1542,29 @@ export default function PlanificacionTab({
                 {showEditModal && `Editar Perfil Activo Actual (v${activeProfile?.version})`}
               </h3>
               <button
+                type="button"
                 onClick={() => {
                   setShowCreateModal(false);
                   setShowVersionModal(false);
                   setShowEditModal(false);
+                  setEditValidationError(null);
                 }}
                 className="btn btn-ghost btn-circle btn-sm"
+                aria-label="Cerrar"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            {/* Modal Body Form */}
-            <form
-              onSubmit={
-                showCreateModal
-                  ? handleCreateSubmit
-                  : showVersionModal
-                  ? handleVersionSubmit
-                  : handleEditSubmit
-              }
-              className="p-5 overflow-y-auto space-y-6 text-xs"
-            >
-              {showVersionModal && (
-                <div className="p-3.5 bg-primary/10 border border-primary/30 rounded-xl space-y-2">
-                  <div className="flex items-center gap-2 font-bold text-primary text-sm">
-                    <ArrowRightLeft className="w-4 h-4" /> Versionado Secuencial
-                  </div>
-                  <p className="opacity-80 text-xs">
-                    Al crear una nueva versión, el perfil actual (v{activeProfile?.version}) pasará automáticamente al historial como versión de solo lectura.
-                  </p>
-                  <div>
-                    <label className="block font-bold mb-1">
-                      Motivo del Versionado <span className="text-error">*</span>
-                    </label>
-                    <input
-                      required
-                      type="text"
-                      placeholder="Ej. Reevaluación trimestral / Cambio de objetivo a hipertrofia"
-                      value={formData.motivoVersionado}
-                      onChange={(e) => setFormData({ ...formData, motivoVersionado: e.target.value })}
-                      className="input input-bordered input-sm w-full"
-                    />
-                  </div>
-                </div>
-              )}
-
-              {/* SECCIÓN 1: DATOS DE OBJETIVO Y ENTRENADOR */}
-              <div className="space-y-3">
-                <h4 className="font-bold text-primary text-sm uppercase tracking-wider">
-                  1. Objetivos y Nivel
-                </h4>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {!showEditModal && (
-                    <div>
-                      <label className="block font-semibold mb-1">
-                        Entrenador Responsable <span className="text-error">*</span>
-                      </label>
-                      <select
-                        required
-                        value={formData.entrenadorId}
-                        onChange={(e) => setFormData({ ...formData, entrenadorId: e.target.value })}
-                        className="select select-bordered select-sm w-full"
-                      >
-                        <option value="">-- Seleccionar Entrenador --</option>
-                        {trainers.map((t) => (
-                          <option key={t.id} value={t.id}>
-                            {t.nombres} {t.apellidos} ({t.rol})
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-
-                  <div>
-                    <label className="block font-semibold mb-1">
-                      Objetivo Principal <span className="text-error">*</span>
-                    </label>
-                    <select
-                      required
-                      value={formData.objetivoPrincipal}
-                      onChange={(e) => setFormData({ ...formData, objetivoPrincipal: e.target.value })}
-                      className="select select-bordered select-sm w-full"
-                    >
-                      {OBJETIVOS.map((o) => (
-                        <option key={o.value} value={o.value}>
-                          {o.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block font-semibold mb-1">
-                      Nivel Atlético <span className="text-error">*</span>
-                    </label>
-                    <select
-                      required
-                      value={formData.nivel}
-                      onChange={(e) => setFormData({ ...formData, nivel: e.target.value })}
-                      className="select select-bordered select-sm w-full"
-                    >
-                      {NIVELES.map((n) => (
-                        <option key={n.value} value={n.value}>
-                          {n.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block font-semibold mb-1">Fecha de Inicio del Perfil</label>
-                    <input
-                      type="date"
-                      required
-                      value={formData.fechaInicio}
-                      onChange={(e) => setFormData({ ...formData, fechaInicio: e.target.value })}
-                      className="input input-bordered input-sm w-full"
-                    />
-                  </div>
-
-                  <div className="sm:col-span-2">
-                    <label className="block font-semibold mb-1">Objetivo Específico / Secundario</label>
-                    <input
-                      type="text"
-                      placeholder="Ej. Mejorar sentadilla, tonificar abdomen, ganar 2kg masa magra"
-                      value={formData.objetivoSecundario}
-                      onChange={(e) => setFormData({ ...formData, objetivoSecundario: e.target.value })}
-                      className="input input-bordered input-sm w-full"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block font-semibold mb-1">Tiempo Entrenando</label>
-                    <input
-                      type="text"
-                      placeholder="Ej. 6 meses, 1 año, Primera vez"
-                      value={formData.tiempoEntrenando}
-                      onChange={(e) => setFormData({ ...formData, tiempoEntrenando: e.target.value })}
-                      className="input input-bordered input-sm w-full"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block font-semibold mb-1">Experiencia Previa en Deportes/Gimnasio</label>
-                    <input
-                      type="text"
-                      placeholder="Ej. Fútbol amateur, natación, crossfit previo"
-                      value={formData.experienciaPrevia}
-                      onChange={(e) => setFormData({ ...formData, experienciaPrevia: e.target.value })}
-                      className="input input-bordered input-sm w-full"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* SECCIÓN 2: DISPONIBILIDAD */}
-              <div className="space-y-3">
-                <h4 className="font-bold text-primary text-sm uppercase tracking-wider">
-                  2. Disponibilidad y Horarios
-                </h4>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div>
-                    <label className="block font-semibold mb-1">Días por Semana (Frecuencia)</label>
-                    <input
-                      type="number"
-                      min={1}
-                      max={7}
-                      required
-                      value={formData.diasPorSemana}
-                      onChange={(e) => setFormData({ ...formData, diasPorSemana: parseInt(e.target.value) || 3 })}
-                      className="input input-bordered input-sm w-full"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block font-semibold mb-1">Duración por Sesión (Minutos)</label>
-                    <input
-                      type="number"
-                      min={20}
-                      max={180}
-                      required
-                      value={formData.duracionMinutos}
-                      onChange={(e) => setFormData({ ...formData, duracionMinutos: parseInt(e.target.value) || 60 })}
-                      className="input input-bordered input-sm w-full"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block font-semibold mb-1">Turno / Horario Preferido</label>
-                    <select
-                      value={formData.horarioPreferido}
-                      onChange={(e) => setFormData({ ...formData, horarioPreferido: e.target.value })}
-                      className="select select-bordered select-sm w-full"
-                    >
-                      <option value="MAÑANA">Mañana (6:00 - 12:00)</option>
-                      <option value="TARDE">Tarde (12:00 - 18:00)</option>
-                      <option value="NOCHE">Noche (18:00 - 22:00)</option>
-                      <option value="FLEXIBLE">Flexible / Rotativo</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block font-semibold mb-1">Días Acordados para Entrenar</label>
-                  <div className="flex flex-wrap gap-2 pt-1">
-                    {DIAS_SEMANA.map((d) => {
-                      const checked = (formData.diasPreferidos || []).includes(d.key);
-                      return (
-                        <button
-                          type="button"
-                          key={d.key}
-                          onClick={() => handleToggleDay(d.key)}
-                          className={`btn btn-xs ${checked ? "btn-primary text-white" : "btn-ghost bg-base-200"}`}
-                        >
-                          {d.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-
-              {/* SECCIÓN 3: PREFERENCIAS Y SALUD */}
-              <div className="space-y-3">
-                <h4 className="font-bold text-primary text-sm uppercase tracking-wider">
-                  3. Preferencias de Entrenamiento y Salud
-                </h4>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block font-semibold mb-1">Tipo de Entrenamiento Preferido</label>
-                    <input
-                      type="text"
-                      placeholder="Ej. Pesas tradicionales, Funcional, Máquinas"
-                      value={formData.tipoEntrenamiento}
-                      onChange={(e) => setFormData({ ...formData, tipoEntrenamiento: e.target.value })}
-                      className="input input-bordered input-sm w-full"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block font-semibold mb-1">Ejercicios Excluidos o Evitados</label>
-                    <input
-                      type="text"
-                      placeholder="Ej. Sentadilla libre, Peso muerto, Saltos"
-                      value={formData.ejerciciosEvitados}
-                      onChange={(e) => setFormData({ ...formData, ejerciciosEvitados: e.target.value })}
-                      className="input input-bordered input-sm w-full"
-                    />
-                  </div>
-
-                  <div className="sm:col-span-2">
-                    <label className="block font-semibold mb-1 text-warning">
-                      Lesiones / Restricciones Físicas Declaradas
-                    </label>
-                    <textarea
-                      rows={2}
-                      placeholder="Ej. Hernia discal L5-S1 (evitar carga axial), condromalacia rotuliana..."
-                      value={formData.lesionesReportadas}
-                      onChange={(e) => setFormData({ ...formData, lesionesReportadas: e.target.value })}
-                      className="textarea textarea-bordered textarea-warning w-full text-xs"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* SECCIÓN 4: ALIMENTACIÓN */}
-              <div className="space-y-3">
-                <h4 className="font-bold text-primary text-sm uppercase tracking-wider">
-                  4. Pautas y Hábitos Alimentarios
-                </h4>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div>
-                    <label className="block font-semibold mb-1">Preferencia Alimenticia</label>
-                    <select
-                      value={formData.preferenciaAlimenticia}
-                      onChange={(e) => setFormData({ ...formData, preferenciaAlimenticia: e.target.value })}
-                      className="select select-bordered select-sm w-full"
-                    >
-                      <option value="OMNIVORO">Omnívoro</option>
-                      <option value="VEGETARIANO">Vegetariano</option>
-                      <option value="VEGANO">Vegano</option>
-                      <option value="PESCETARIANO">Pescetariano</option>
-                      <option value="KETO">Keto / Bajo en Carbohidratos</option>
-                      <option value="OTRO">Otro</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block font-semibold mb-1">Comidas al Día</label>
-                    <input
-                      type="number"
-                      min={1}
-                      max={8}
-                      value={formData.numeroComidasDia}
-                      onChange={(e) => setFormData({ ...formData, numeroComidasDia: parseInt(e.target.value) || 3 })}
-                      className="input input-bordered input-sm w-full"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block font-semibold mb-1">Consumo de Agua (Litros/día)</label>
-                    <input
-                      type="number"
-                      step="0.1"
-                      min={0.5}
-                      max={10}
-                      value={formData.consumoAguaLitros}
-                      onChange={(e) => setFormData({ ...formData, consumoAguaLitros: parseFloat(e.target.value) || 2.5 })}
-                      className="input input-bordered input-sm w-full"
-                    />
-                  </div>
-
-                  <div className="sm:col-span-2">
-                    <label className="block font-semibold mb-1 text-error">Alergias o Intolerancias Alimentarias</label>
-                    <input
-                      type="text"
-                      placeholder="Ej. Lactosa, Maní, Mariscos, Gluten"
-                      value={formData.alergiasDeclaradas}
-                      onChange={(e) => setFormData({ ...formData, alergiasDeclaradas: e.target.value })}
-                      className="input input-bordered input-sm w-full"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block font-semibold mb-1">Alimentos Evitados por Gusto</label>
-                    <input
-                      type="text"
-                      placeholder="Ej. Pescado azul, Brócoli"
-                      value={formData.alimentosEvitados}
-                      onChange={(e) => setFormData({ ...formData, alimentosEvitados: e.target.value })}
-                      className="input input-bordered input-sm w-full"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* SECCIÓN 5: OBSERVACIONES */}
-              <div className="space-y-2">
-                <h4 className="font-bold text-primary text-sm uppercase tracking-wider">
-                  5. Observaciones del Entrenador
-                </h4>
-                <textarea
-                  rows={2}
-                  placeholder="Notas pedagógicas y recomendaciones del instructor..."
-                  value={formData.observaciones}
-                  onChange={(e) => setFormData({ ...formData, observaciones: e.target.value })}
-                  className="textarea textarea-bordered w-full text-xs"
-                />
-              </div>
-
-              {/* Botones de acción */}
-              <div className="flex justify-end gap-2 pt-4 border-t border-base-200">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowCreateModal(false);
-                    setShowVersionModal(false);
-                    setShowEditModal(false);
-                  }}
-                  className="btn btn-ghost btn-sm"
-                >
-                  Cancelar
-                </button>
-                <button type="submit" disabled={isPending} className="btn btn-primary btn-sm gap-2">
-                  {isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
-                  Guardar Perfil
-                </button>
-              </div>
-            </form>
+            {renderProfileForm({
+              mode: showCreateModal ? "create" : showVersionModal ? "version" : "edit",
+              onCancel: () => {
+                setShowCreateModal(false);
+                setShowVersionModal(false);
+                setShowEditModal(false);
+                setEditValidationError(null);
+              },
+            })}
           </div>
         </div>
       )}

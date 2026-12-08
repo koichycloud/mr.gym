@@ -129,7 +129,11 @@ export default function EvaluacionPerfilSection({
           </div>
           {canManage && (
             <button
-              onClick={onOpenCreate}
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenCreate();
+              }}
               className="btn btn-primary btn-sm gap-2 whitespace-nowrap shadow-sm font-bold"
             >
               <Plus className="w-4 h-4" />
@@ -175,7 +179,12 @@ export default function EvaluacionPerfilSection({
           {canManage && (
             <>
               <button
-                onClick={onOpenEdit}
+                type="button"
+                data-testid="btn-editar-evaluacion"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenEdit();
+                }}
                 className="btn btn-outline btn-sm gap-1.5 font-semibold"
                 title="Editar evaluación actual"
               >
@@ -183,7 +192,11 @@ export default function EvaluacionPerfilSection({
                 Editar Evaluación
               </button>
               <button
-                onClick={onOpenNewVersion}
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenNewVersion();
+                }}
                 className="btn btn-outline btn-secondary btn-sm gap-1.5 font-semibold"
                 title="Crear nueva versión formal del perfil"
               >
@@ -193,7 +206,11 @@ export default function EvaluacionPerfilSection({
             </>
           )}
           <button
-            onClick={anyOpen ? collapseAll : expandAll}
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              (anyOpen ? collapseAll : expandAll)();
+            }}
             className="btn btn-ghost btn-sm gap-1 text-xs"
             title={anyOpen ? "Colapsar todos los grupos" : "Expandir todos los grupos"}
           >
