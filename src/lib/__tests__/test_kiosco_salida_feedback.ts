@@ -118,15 +118,32 @@ function runKioscoSalidaFeedbackTests() {
   assert(
     kioscoClientSrc.includes("transition-none") &&
       kioscoClientSrc.includes("touch-manipulation") &&
-      kioscoClientSrc.includes("bg-blue-600/95 border-blue-200") &&
-      kioscoClientSrc.includes("selectedMode === 'SALIDA' ? 'text-white'"),
-    "Botón SALIDA elimina retardo de animación (transition-none, touch-manipulation) y usa alto contraste al seleccionarse"
+      kioscoClientSrc.includes("bg-zinc-950/65 border-green-500/45") &&
+      kioscoClientSrc.includes("bg-green-900/40 border-green-400/90") &&
+      kioscoClientSrc.includes("bg-zinc-950/65 border-blue-500/45") &&
+      kioscoClientSrc.includes("bg-blue-900/40 border-blue-400/90") &&
+      !kioscoClientSrc.includes("bg-green-600") &&
+      !kioscoClientSrc.includes("bg-blue-600") &&
+      kioscoClientSrc.includes("selectedMode === 'SALIDA' ? 'text-white' : 'text-white/95'"),
+    "Botones ENTRADA (verde) y SALIDA (azul) mantienen fondo oscuro translúcido sin rellenos sólidos intensos y respuesta inmediata"
   );
 
   assert(
-    kioscoClientSrc.includes('data-testid="kiosco-processing-mode-badge"') &&
+    kioscoClientSrc.includes('data-testid="kiosco-processing-panel"') &&
+      kioscoClientSrc.includes('data-testid="kiosco-processing-mode-badge"') &&
+      kioscoClientSrc.includes("Registrando {activeModeLabel}") &&
       kioscoClientSrc.includes("validateKioskAccess(code, modeToProcess)"),
-    "Vista LOADING mantiene visible el modo seleccionado y envía modeToProcess exacto al servidor"
+    "Vista LOADING muestra un panel oscuro translúcido sobrio con acento discreto sin apariencia de botón y envía modeToProcess al servidor"
+  );
+
+  assert(
+    kioscoClientSrc.includes('data-testid="kiosco-btn-entrada"') &&
+      kioscoClientSrc.includes("data-selected={selectedMode === 'ENTRADA'}") &&
+      kioscoClientSrc.includes("isProcessingRef") &&
+      kioscoClientSrc.includes("selectedModeRef") &&
+      kioscoClientSrc.includes("beginKioskActionProcessing") &&
+      kioscoClientSrc.includes("finishKioskActionSuccess"),
+    "ENTRADA y SALIDA conservan refs, bloqueo anti doble envío y diferenciación estricta verde/azul"
   );
 
   assert(
