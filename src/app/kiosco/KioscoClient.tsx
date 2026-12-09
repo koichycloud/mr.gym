@@ -137,6 +137,9 @@ class KioscoErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySta
   }
 }
 
+const KIOSK_ACTION_BTN_BASE =
+  'w-full sm:w-[290px] md:w-[310px] lg:w-[370px] xl:w-[430px] shrink-0 px-6 py-7 md:py-10 lg:py-12 rounded-[2.25rem] lg:rounded-[3.25rem] border-2 lg:border-[2.5px] backdrop-blur-md flex items-center justify-center transition-none touch-manipulation cursor-pointer pointer-events-auto disabled:opacity-70 disabled:cursor-wait'
+
 interface KioscoClientProps {
   serverDeploymentId?: string;
 }
@@ -565,21 +568,64 @@ function KioscoClientContent({ serverDeploymentId = 'local' }: KioscoClientProps
                     : selectedMode === 'ENTRADA'
                       ? 'ENTRADA'
                       : null
+
+            const panelAccentClass =
+                activeModeLabel === 'SALIDA'
+                    ? 'border-blue-400/45 shadow-[0_0_24px_rgba(59,130,246,0.16),0_20px_52px_rgba(0,0,0,0.78)]'
+                    : activeModeLabel === 'ENTRADA'
+                      ? 'border-green-400/45 shadow-[0_0_24px_rgba(34,197,94,0.16),0_20px_52px_rgba(0,0,0,0.78)]'
+                      : 'border-white/20 shadow-[0_20px_52px_rgba(0,0,0,0.78)]'
+
+            const spinnerAccentClass =
+                activeModeLabel === 'SALIDA'
+                    ? 'border-blue-500/20 border-t-blue-400'
+                    : activeModeLabel === 'ENTRADA'
+                      ? 'border-green-500/20 border-t-green-400'
+                      : 'border-white/20 border-t-white'
+
+            const statusDotClass =
+                activeModeLabel === 'SALIDA' ? 'bg-blue-400' : 'bg-green-400'
+
+            const statusLabelClass =
+                activeModeLabel === 'SALIDA' ? 'text-blue-300' : 'text-green-300'
+
             return (
-                <div className="flex flex-col items-center justify-center animate-pulse text-base-content">
-                    <Dumbbell size={180} className="mb-8 animate-spin" style={{ animationDuration: '3s' }} />
-                    <h1 className="text-6xl font-black tracking-tight">Procesando...</h1>
-                    {activeModeLabel && (
+                <div
+                    role="status"
+                    aria-live="polite"
+                    data-testid="kiosco-processing-panel"
+                    className={`w-[min(92vw,30rem)] px-7 py-8 sm:px-10 sm:py-10 rounded-3xl bg-zinc-950/80 backdrop-blur-md border-2 flex flex-col items-center justify-center text-center pointer-events-none select-none ${panelAccentClass}`}
+                >
+                    <div className="relative flex items-center justify-center w-24 h-24 sm:w-28 sm:h-28 mb-6">
+                        <span
+                            aria-hidden="true"
+                            className={`absolute inset-0 rounded-full border-[3px] animate-spin ${spinnerAccentClass}`}
+                        />
+                        <Dumbbell size={44} className="text-white/90" aria-hidden="true" />
+                    </div>
+                    <h1 className="text-3xl sm:text-5xl font-black tracking-tight text-white">
+                        Procesando...
+                    </h1>
+                    {activeModeLabel ? (
                         <div
                             data-testid="kiosco-processing-mode-badge"
-                            className={`mt-6 px-10 py-3 rounded-full border-4 text-3xl font-black tracking-widest uppercase shadow-lg ${
-                                activeModeLabel === 'SALIDA'
-                                    ? 'bg-blue-600 border-blue-200 text-white shadow-[0_0_28px_rgba(59,130,246,0.85)]'
-                                    : 'bg-green-600 border-green-200 text-white shadow-[0_0_28px_rgba(34,197,94,0.85)]'
-                            }`}
+                            className="mt-5 w-full pt-4 border-t border-white/10 flex flex-col items-center gap-1.5"
                         >
-                            {activeModeLabel}
+                            <div className={`flex items-center gap-2.5 text-sm sm:text-base font-bold tracking-[0.16em] uppercase ${statusLabelClass}`}>
+                                <span
+                                    aria-hidden="true"
+                                    className={`w-2.5 h-2.5 rounded-full animate-pulse ${statusDotClass}`}
+                                />
+                                <span>Registrando {activeModeLabel}</span>
+                            </div>
+                            <p className="text-xs sm:text-sm text-white/70 font-medium">
+                                Validando tu código en el sistema...
+                            </p>
                         </div>
+                    ) : (
+                        <p className="mt-4 text-sm sm:text-base text-white/70 font-medium">
+                            Validando tu código en el sistema...
+                        </p>
                     )}
                 </div>
             )
@@ -764,26 +810,20 @@ function KioscoClientContent({ serverDeploymentId = 'local' }: KioscoClientProps
                     <button
                         type="button"
                         data-testid="kiosco-btn-entrada"
-                        data-selected={selectedMode === 'ENTRADA' || selectedMode === 'AUTO'}
-                        aria-pressed={selectedMode === 'ENTRADA' || selectedMode === 'AUTO'}
+                        data-selected={selectedMode === 'ENTRADA'}
+                        aria-pressed={selectedMode === 'ENTRADA'}
                         disabled={isProcessingAction}
                         onPointerDown={(e) => handleModePointerDown('ENTRADA', e)}
                         onClick={(e) => handleModeClick('ENTRADA', e)}
-                        className={`w-full sm:w-[270px] md:w-[310px] lg:w-[370px] xl:w-[430px] px-6 py-7 md:py-10 lg:py-12 rounded-[2.25rem] lg:rounded-[3.25rem] border-[6px] lg:border-8 backdrop-blur-md flex items-center justify-center transition-none touch-manipulation cursor-pointer pointer-events-auto shadow-[0_16px_48px_rgba(0,0,0,0.7)] disabled:opacity-70 disabled:cursor-wait ${
+                        className={`${KIOSK_ACTION_BTN_BASE} ${
                             selectedMode === 'ENTRADA'
-                                ? 'bg-green-600/95 border-green-200 shadow-[0_0_36px_rgba(34,197,94,0.85)] ring-4 ring-green-300/60 scale-[1.02]'
-                                : selectedMode === 'AUTO'
-                                  ? 'bg-zinc-950/80 border-green-400 shadow-[0_0_28px_rgba(34,197,94,0.55)]'
-                                  : 'bg-zinc-950/65 border-green-900/60 opacity-80 hover:opacity-100'
+                                ? 'bg-green-900/40 border-green-400/90 shadow-[0_0_24px_rgba(34,197,94,0.32),0_14px_38px_rgba(0,0,0,0.68)]'
+                                : 'bg-zinc-950/65 border-green-500/45 hover:border-green-400/70 shadow-[0_12px_36px_rgba(0,0,0,0.62)]'
                         }`}
                     >
                         <h2
-                            className={`text-4xl md:text-5xl xl:text-6xl font-black tracking-wider drop-shadow-md ${
-                                selectedMode === 'ENTRADA'
-                                    ? 'text-white'
-                                    : selectedMode === 'AUTO'
-                                      ? 'text-green-400'
-                                      : 'text-green-600/80'
+                            className={`text-4xl lg:text-5xl xl:text-6xl font-black tracking-wider drop-shadow-md ${
+                                selectedMode === 'ENTRADA' ? 'text-white' : 'text-white/95'
                             }`}
                         >
                             ENTRADA
@@ -798,15 +838,15 @@ function KioscoClientContent({ serverDeploymentId = 'local' }: KioscoClientProps
                         disabled={isProcessingAction}
                         onPointerDown={(e) => handleModePointerDown('SALIDA', e)}
                         onClick={(e) => handleModeClick('SALIDA', e)}
-                        className={`w-full sm:w-[270px] md:w-[310px] lg:w-[370px] xl:w-[430px] px-6 py-7 md:py-10 lg:py-12 rounded-[2.25rem] lg:rounded-[3.25rem] border-[6px] lg:border-8 backdrop-blur-md flex items-center justify-center transition-none touch-manipulation cursor-pointer pointer-events-auto shadow-[0_16px_48px_rgba(0,0,0,0.7)] disabled:opacity-70 disabled:cursor-wait ${
+                        className={`${KIOSK_ACTION_BTN_BASE} ${
                             selectedMode === 'SALIDA'
-                                ? 'bg-blue-600/95 border-blue-200 shadow-[0_0_36px_rgba(59,130,246,0.85)] ring-4 ring-blue-300/70 opacity-100 scale-[1.02]'
-                                : 'bg-zinc-950/65 border-blue-900/60 opacity-85 hover:opacity-100'
+                                ? 'bg-blue-900/40 border-blue-400/90 shadow-[0_0_24px_rgba(59,130,246,0.34),0_14px_38px_rgba(0,0,0,0.68)]'
+                                : 'bg-zinc-950/65 border-blue-500/45 hover:border-blue-400/70 shadow-[0_12px_36px_rgba(0,0,0,0.62)]'
                         }`}
                     >
                         <h2
-                            className={`text-4xl md:text-5xl xl:text-6xl font-black tracking-wider drop-shadow-md ${
-                                selectedMode === 'SALIDA' ? 'text-white' : 'text-blue-400/90'
+                            className={`text-4xl lg:text-5xl xl:text-6xl font-black tracking-wider drop-shadow-md ${
+                                selectedMode === 'SALIDA' ? 'text-white' : 'text-white/95'
                             }`}
                         >
                             SALIDA
