@@ -351,7 +351,10 @@ export default function PlanesActivosSection({
               >
                 <Eye className="w-4 h-4" />
                 {viewerRole === "trainer"
-                  ? "Consultar Planificación (6 Niveles)"
+                  ? Array.isArray((activeEntr.contenido as any)?.niveles) &&
+                    (activeEntr.contenido as any).niveles.length > 1
+                    ? `Consultar Planificación (${(activeEntr.contenido as any).niveles.length} Niveles)`
+                    : "Consultar Planificación Vigente"
                   : "Consultar Mi Rutina Vigente"}
               </button>
             </div>

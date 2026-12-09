@@ -5,7 +5,7 @@ import prisma from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
 import { requirePermission } from "@/lib/auth-utils";
 import { logAction } from "@/lib/audit";
-import { planningAIOutputSchema } from "@/lib/validations";
+import { planningAIOutputSchema, historicalPlanningAIOutputSchema } from "@/lib/validations";
 import { executePlanningGeneration, AIPlanningProvider } from "@/lib/ai";
 import { z } from "zod";
 
@@ -435,11 +435,21 @@ export async function aprobarGeneracionIA(input: z.infer<typeof aprobarGeneracio
     }
 
     // 4. Re-validar la estructura del rawOutput con Zod antes de persistir
-    const zodValidation = planningAIOutputSchema.safeParse(generacion.rawOutput);
+    // Compatibilidad histórica: propuestas previas al cambio pueden contener >1 niveles;
+    // las propuestas nuevas requieren estrictamente 1 nivel objetivo vigente y 20+ recetas.
+    const rawLevelsCount = Array.isArray((generacion.rawOutput as any)?.planEntrenamiento?.niveles)
+      ? (generacion.rawOutput as any).planEntrenamiento.niveles.length
+      : 0;
+    const isHistoricalMultiLevel = rawLevelsCount > 1;
+    const zodValidation = isHistoricalMultiLevel
+      ? historicalPlanningAIOutputSchema.safeParse(generacion.rawOutput)
+      : planningAIOutputSchema.safeParse(generacion.rawOutput);
     if (!zodValidation.success) {
       return {
         success: false,
-        error: "El contenido de la propuesta no cumple con el schema de salida requerido (6 niveles y 20+ recetas).",
+        error: isHistoricalMultiLevel
+          ? "El contenido de la propuesta histórica no cumple con el schema de salida requerido (niveles válidos y 20+ recetas)."
+          : "El contenido de la propuesta no cumple con el schema de salida requerido (1 nivel objetivo vigente y 20+ recetas).",
       };
     }
     const output = zodValidation.data;

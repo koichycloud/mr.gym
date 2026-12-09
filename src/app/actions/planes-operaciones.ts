@@ -6,7 +6,11 @@ import { requirePermission } from "@/lib/auth-utils";
 import { logAction } from "@/lib/audit";
 import { z } from "zod";
 
-import { planEntrenamientoJSONSchema, planAlimentacionJSONSchema } from "@/lib/validations";
+import {
+  planEntrenamientoJSONSchema,
+  historicalPlanEntrenamientoJSONSchema,
+  planAlimentacionJSONSchema,
+} from "@/lib/validations";
 
 function safeRevalidate(path: string) {
   try {
@@ -460,10 +464,16 @@ export async function createTrainingPlanManual(input: {
       return { success: false, error: "El socio no cuenta con un Perfil de Planificación activo." };
     }
 
-    // 3. Validar contenido con planEntrenamientoJSONSchema (Exactamente 6 niveles 1..6)
-    const parsedContenido = planEntrenamientoJSONSchema.safeParse(input.contenido);
+    // 3. Validar contenido con planEntrenamientoJSONSchema (1 nivel objetivo vigente o compatibilidad histórica multi-nivel)
+    const rawLevelsCount = Array.isArray((input.contenido as any)?.niveles)
+      ? (input.contenido as any).niveles.length
+      : 0;
+    const isHistoricalMultiLevel = rawLevelsCount > 1;
+    const parsedContenido = isHistoricalMultiLevel
+      ? historicalPlanEntrenamientoJSONSchema.safeParse(input.contenido)
+      : planEntrenamientoJSONSchema.safeParse(input.contenido);
     if (!parsedContenido.success) {
-      const errorMsg = parsedContenido.error.issues[0]?.message || "El contenido del plan debe incluir exactamente 6 niveles (1 a 6) con sesiones y ejercicios válidos.";
+      const errorMsg = parsedContenido.error.issues[0]?.message || "El contenido del plan debe incluir un nivel válido (1 a 6) con sesiones y ejercicios completos.";
       return { success: false, error: errorMsg };
     }
 
@@ -519,7 +529,7 @@ export async function createTrainingPlanManual(input: {
           descripcion: contenidoValido.descripcionGeneral || input.descripcion || null,
           splitSugerido: contenidoValido.splitSugerido || input.splitSugerido || null,
           frecuenciaSemanal: contenidoValido.frecuenciaSemanal || input.frecuenciaSemanal || perfil.diasPorSemana || 3,
-          nivelActual: 1,
+          nivelActual: contenidoValido.niveles[0]?.numeroNivel || 1,
           contenido: contenidoValido as any,
           observaciones: input.observaciones || null,
         },

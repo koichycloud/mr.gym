@@ -138,7 +138,7 @@ export default function LevelChangeModal({
             <AlertTriangle className="w-4 h-4 shrink-0 text-warning mt-0.5" />
             <div>
               <strong className="block">Confirmación Requerida:</strong>
-              ¿Confirmas cambiar el nivel actual del plan de <strong>Nivel {nivelActual}</strong> a <strong>Nivel {targetNivel}</strong>? Los 6 niveles del plan histórico se conservarán intactos.
+              ¿Confirmas cambiar el nivel actual del plan de <strong>Nivel {nivelActual}</strong> a <strong>Nivel {targetNivel}</strong>? El historial y el contenido previo del plan se conservarán intactos.
             </div>
           </div>
 

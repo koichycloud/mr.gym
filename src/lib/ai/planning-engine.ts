@@ -6,15 +6,16 @@ import { buildPlanningPrompt, buildSplitPlanningPrompts } from "./prompt-builder
 import {
   parseAndValidateAIOutput,
   parseAndValidateTrainingAIOutput,
-  parseAndValidateTrainingBlockPrimaryOutput,
-  parseAndValidateTrainingBlockContinuationOutput,
-  unifyTrainingBlocksAIOutput,
   parseAndValidateNutritionAIOutput,
   unifyAndValidateSplitAIOutput,
+  validateTrainingBranchForTarget,
+  validateNutritionBranchCompleteness,
+  validateIntegralSingleLevelOutput,
 } from "./parser";
 import { evaluatePlanningSafety } from "./safety-evaluator";
 import { getActiveExerciseCatalog, reconcilePlanTrainingExercises } from "./catalog-helper";
 import { getAIPlanningProvider } from "./provider-factory";
+import { resolveTargetLevelFromInput } from "./target-level";
 import {
   PlanningEngineOptions,
   PlanningEngineResult,
@@ -26,8 +27,6 @@ import {
 import {
   PlanningAIOutput,
   TrainingAIOutput,
-  TrainingBlockPrimaryAIOutput,
-  TrainingBlockContinuationAIOutput,
   NutritionAIOutput,
 } from "../validations";
 
@@ -47,10 +46,9 @@ function logStage(
 
 /**
  * Motor central de planificación con Inteligencia Artificial.
- * Orquesta la recopilación de datos, sanitización, inyección del catálogo activo,
- * ensamblado de prompt, invocación del proveedor IA, validación de esquemas Zod,
- * reconciliación determinista de catálogo, evaluación de seguridad y registro
- * transaccional en la tabla GeneracionIA.
+ * Flujo paralelo de 2 ramas (`training_current_level` + `nutrition`) para generar
+ * exclusivamente el nivel vigente (`nivelObjetivoGeneracion`) + >=20 recetas completas,
+ * con validación Zod integral, reconciliación determinista de catálogo, Safety Evaluator y persistencia única.
  */
 export async function executePlanningGeneration(
   socioId: string,
@@ -59,16 +57,20 @@ export async function executePlanningGeneration(
   const correlationId = options.correlationId || randomUUID().slice(0, 12);
   const pipelineStart = Date.now();
 
-  const provider = typeof options.provider === "object" && options.provider !== null
-    ? (options.provider as AIPlanningProvider)
-    : getAIPlanningProvider();
+  const provider =
+    typeof options.provider === "object" && options.provider !== null
+      ? (options.provider as AIPlanningProvider)
+      : getAIPlanningProvider();
 
-  // 1. Recopilación de datos de la base de datos
+  // 1. Recopilación de datos de la base de datos (incluye perfil activo y plan vigente)
   let rawData: Awaited<ReturnType<typeof collectPlanningData>>;
   try {
     const t0 = Date.now();
     rawData = await collectPlanningData(socioId);
-    logStage(correlationId, "collect_data", Date.now() - t0);
+    logStage(correlationId, "collect_data", Date.now() - t0, {
+      nivelObjetivoGeneracion: rawData.nivelObjetivoGeneracion,
+      origenNivelObjetivo: rawData.origenNivelObjetivo,
+    });
   } catch (err: any) {
     console.error("[AI][PlanningEngine] Error en etapa collect_data", {
       correlationId,
@@ -88,9 +90,10 @@ export async function executePlanningGeneration(
     };
   }
 
-  // 2. Sanitización y eliminación estricta de PII (PlanningAIInput)
+  // 2. Sanitización y eliminación estricta de PII (inyectando nivelObjetivoGeneracion protegido)
   const tSanitize = Date.now();
   const sanitizedInput = sanitizePlanningAIInput(rawData);
+  const nivelObjetivoGeneracion = resolveTargetLevelFromInput(sanitizedInput);
 
   // 3. Obtener catálogo activo de ejercicios para inyección en prompt y reconciliación
   let activeCatalog: Awaited<ReturnType<typeof getActiveExerciseCatalog>>;
@@ -98,6 +101,7 @@ export async function executePlanningGeneration(
     activeCatalog = await getActiveExerciseCatalog();
     logStage(correlationId, "sanitize_and_catalog", Date.now() - tSanitize, {
       catalogSize: activeCatalog.length,
+      nivelObjetivoGeneracion,
     });
   } catch {
     console.error("[AI][PlanningEngine] Error en etapa catalog", {
@@ -111,13 +115,14 @@ export async function executePlanningGeneration(
       correlationId,
       perfilId: rawData.perfil.id,
       socioId: rawData.socio.id,
+      nivelObjetivoGeneracion,
       requiresHumanReview: true,
       banderasAdvertencia: [errorMsg],
       error: errorMsg,
     };
   }
 
-  // 4. Validar si el usuarioId existe físicamente en BD (para evitar FK violations con mocks o tokens de test)
+  // 4. Validar si el usuarioId existe físicamente en BD
   let validUsuarioId: string | null = null;
   if (options.userId) {
     try {
@@ -189,18 +194,17 @@ export async function executePlanningGeneration(
   let effectiveMetrics: AIProviderMetrics | undefined;
 
   // =========================================================================
-  // 5–7A. FLUJO PARALELO DIVIDIDO (ENTRENAMIENTO + ALIMENTACIÓN EN PARALELO)
+  // 5–7A. FLUJO PARALELO DE 2 RAMAS (training_current_level + nutrition)
   // =========================================================================
   if (typeof provider.generateParallelPlan === "function") {
     const tPrompt = Date.now();
     const splitPrompts = buildSplitPlanningPrompts(sanitizedInput, activeCatalog);
     logStage(correlationId, "prompt_build", Date.now() - tPrompt, {
-      mode: "parallel_split",
+      mode: "parallel_2_branches",
+      nivelObjetivoGeneracion,
     });
 
     let cachedTrainingData: TrainingAIOutput | undefined;
-    let cachedTrainingBlock1: TrainingBlockPrimaryAIOutput | undefined;
-    let cachedTrainingBlock2: TrainingBlockContinuationAIOutput | undefined;
     let cachedNutritionData: NutritionAIOutput | undefined;
 
     const tProvider = Date.now();
@@ -211,43 +215,32 @@ export async function executePlanningGeneration(
         correlationId,
         socioId: rawData.socio.id,
         validatePart: (part: AISegmentKind, rawText: string) => {
-          if (part === "training_block_1") {
-            const b1 = parseAndValidateTrainingBlockPrimaryOutput(rawText);
-            if (b1.success && b1.data) {
-              cachedTrainingBlock1 = b1.data;
-              return { valid: true };
-            }
-            return { valid: false, error: b1.error, rawJson: b1.rawJson };
-          }
-          if (part === "training_block_2") {
-            const b2 = parseAndValidateTrainingBlockContinuationOutput(rawText);
-            if (b2.success && b2.data) {
-              cachedTrainingBlock2 = b2.data;
-              return { valid: true };
-            }
-            return { valid: false, error: b2.error, rawJson: b2.rawJson };
-          }
-          if (part === "training") {
-            const tr = parseAndValidateTrainingAIOutput(rawText);
-            if (tr.success && tr.data) {
+          if (part === "training_current_level") {
+            const tr = validateTrainingBranchForTarget(rawText, sanitizedInput);
+            if (tr.valid && tr.data) {
               cachedTrainingData = tr.data;
               return { valid: true };
             }
             return { valid: false, error: tr.error, rawJson: tr.rawJson };
           }
-          const nu = parseAndValidateNutritionAIOutput(rawText);
-          if (nu.success && nu.data) {
+          const nu = validateNutritionBranchCompleteness(rawText);
+          if (nu.valid && nu.data) {
             cachedNutritionData = nu.data;
             return { valid: true };
           }
           return { valid: false, error: nu.error, rawJson: nu.rawJson };
         },
         onPartComplete: (partDiag) => {
-          logStage(correlationId, `part_${partDiag.segment || partDiag.part}_ready`, partDiag.elapsedMs, {
-            attempts: partDiag.attempts,
-            promptTokens: partDiag.promptTokens ?? null,
-            completionTokens: partDiag.completionTokens ?? null,
-          });
+          logStage(
+            correlationId,
+            `part_${partDiag.segment || partDiag.part}_ready`,
+            partDiag.elapsedMs,
+            {
+              attempts: partDiag.attempts,
+              promptTokens: partDiag.promptTokens ?? null,
+              completionTokens: partDiag.completionTokens ?? null,
+            }
+          );
         },
       });
     } catch {
@@ -281,7 +274,8 @@ export async function executePlanningGeneration(
 
     logStage(correlationId, "provider_call", Date.now() - tProvider, {
       provider: provider.name,
-      mode: "parallel_split",
+      mode: "parallel_2_branches",
+      nivelObjetivoGeneracion,
       success: parallelRes.success,
       errorCode: parallelRes.errorCode ?? null,
       isTimeout: Boolean(parallelRes.isTimeout),
@@ -295,15 +289,10 @@ export async function executePlanningGeneration(
       completionTokens: parallelRes.metrics?.completionTokens ?? null,
     });
 
-    const isSegmentedTraining = Boolean(
-      parallelRes.trainingBlock1RawText || parallelRes.trainingBlock2RawText
-    );
     const hasAllRawParts =
       parallelRes.success &&
-      Boolean(parallelRes.nutritionRawText) &&
-      (isSegmentedTraining
-        ? Boolean(parallelRes.trainingBlock1RawText && parallelRes.trainingBlock2RawText)
-        : Boolean(parallelRes.trainingRawText));
+      Boolean(parallelRes.trainingRawText) &&
+      Boolean(parallelRes.nutritionRawText);
 
     if (!hasAllRawParts) {
       const errorMsg =
@@ -312,7 +301,7 @@ export async function executePlanningGeneration(
 
       const isValidationErr = parallelRes.errorCode === "VALIDATION_ERROR";
       if (isValidationErr) {
-        logStage(correlationId, "zod_parse", 0, { success: false, mode: "parallel_split" });
+        logStage(correlationId, "zod_parse", 0, { success: false, mode: "parallel_2_branches" });
       }
 
       const generacionId = await persistErrorGeneration(
@@ -324,7 +313,9 @@ export async function executePlanningGeneration(
           errorCode: parallelRes.errorCode ?? "PROVIDER_ERROR",
           isTimeout: Boolean(parallelRes.isTimeout),
           partes: parallelRes.partes,
-          ...(parallelRes.validationRawJson ? { invalidPayload: parallelRes.validationRawJson } : {}),
+          ...(parallelRes.validationRawJson
+            ? { invalidPayload: parallelRes.validationRawJson }
+            : {}),
         }
       );
 
@@ -334,6 +325,7 @@ export async function executePlanningGeneration(
         generacionId,
         perfilId: rawData.perfil.id,
         socioId: rawData.socio.id,
+        nivelObjetivoGeneracion,
         requiresHumanReview: true,
         banderasAdvertencia: [errorMsg],
         metrics: effectiveMetrics,
@@ -341,33 +333,11 @@ export async function executePlanningGeneration(
       };
     }
 
-    // Parseo individual + unificación de bloques (1-3 y 4-6) + Zod integral completo
+    // Parseo Zod de cada rama + unificación
     const tParse = Date.now();
-    let trParsed: { success: boolean; data?: TrainingAIOutput; error?: string };
-
-    if (isSegmentedTraining) {
-      const b1 = cachedTrainingBlock1
-        ? { success: true as const, data: cachedTrainingBlock1 }
-        : parseAndValidateTrainingBlockPrimaryOutput(parallelRes.trainingBlock1RawText!);
-      const b2 = cachedTrainingBlock2
-        ? { success: true as const, data: cachedTrainingBlock2 }
-        : parseAndValidateTrainingBlockContinuationOutput(parallelRes.trainingBlock2RawText!);
-
-      if (!b1.success || !b1.data || !b2.success || !b2.data) {
-        trParsed = {
-          success: false,
-          error:
-            (!b1.success ? b1.error : b2.error) ||
-            "Uno de los bloques de entrenamiento no cumplió con la estructura requerida.",
-        };
-      } else {
-        trParsed = unifyTrainingBlocksAIOutput(b1.data, b2.data);
-      }
-    } else {
-      trParsed = cachedTrainingData
-        ? { success: true as const, data: cachedTrainingData }
-        : parseAndValidateTrainingAIOutput(parallelRes.trainingRawText!);
-    }
+    const trParsed = cachedTrainingData
+      ? { success: true as const, data: cachedTrainingData }
+      : parseAndValidateTrainingAIOutput(parallelRes.trainingRawText!);
     const nuParsed = cachedNutritionData
       ? { success: true as const, data: cachedNutritionData }
       : parseAndValidateNutritionAIOutput(parallelRes.nutritionRawText!);
@@ -375,7 +345,7 @@ export async function executePlanningGeneration(
     if (!trParsed.success || !trParsed.data || !nuParsed.success || !nuParsed.data) {
       logStage(correlationId, "zod_parse", Date.now() - tParse, {
         success: false,
-        mode: "parallel_split",
+        mode: "parallel_2_branches",
       });
       const errorMsg =
         (!trParsed.success ? trParsed.error : nuParsed.error) ||
@@ -395,6 +365,7 @@ export async function executePlanningGeneration(
         generacionId,
         perfilId: rawData.perfil.id,
         socioId: rawData.socio.id,
+        nivelObjetivoGeneracion,
         requiresHumanReview: true,
         banderasAdvertencia: [errorMsg],
         metrics: effectiveMetrics,
@@ -405,7 +376,7 @@ export async function executePlanningGeneration(
     const unifiedResult = unifyAndValidateSplitAIOutput(trParsed.data, nuParsed.data);
     logStage(correlationId, "zod_parse", Date.now() - tParse, {
       success: unifiedResult.success,
-      mode: "parallel_split",
+      mode: "parallel_2_branches",
     });
 
     if (!unifiedResult.success || !unifiedResult.data) {
@@ -428,6 +399,7 @@ export async function executePlanningGeneration(
         generacionId,
         perfilId: rawData.perfil.id,
         socioId: rawData.socio.id,
+        nivelObjetivoGeneracion,
         requiresHumanReview: true,
         banderasAdvertencia: [errorMsg],
         metrics: effectiveMetrics,
@@ -444,6 +416,7 @@ export async function executePlanningGeneration(
     const prompt = buildPlanningPrompt(sanitizedInput, activeCatalog);
     logStage(correlationId, "prompt_build", Date.now() - tPrompt, {
       mode: "single",
+      nivelObjetivoGeneracion,
     });
 
     const tProvider = Date.now();
@@ -465,6 +438,7 @@ export async function executePlanningGeneration(
     logStage(correlationId, "provider_call", Date.now() - tProvider, {
       provider: provider.name,
       mode: "single",
+      nivelObjetivoGeneracion,
       success: aiResponse.success,
       errorCode: aiResponse.errorCode ?? null,
       isTimeout: Boolean(aiResponse.isTimeout),
@@ -487,6 +461,7 @@ export async function executePlanningGeneration(
         generacionId,
         perfilId: rawData.perfil.id,
         socioId: rawData.socio.id,
+        nivelObjetivoGeneracion,
         requiresHumanReview: true,
         banderasAdvertencia: [errorMsg],
         metrics: effectiveMetrics,
@@ -516,6 +491,7 @@ export async function executePlanningGeneration(
         generacionId,
         perfilId: rawData.perfil.id,
         socioId: rawData.socio.id,
+        nivelObjetivoGeneracion,
         requiresHumanReview: true,
         banderasAdvertencia: [errorMsg],
         metrics: effectiveMetrics,
@@ -526,21 +502,62 @@ export async function executePlanningGeneration(
     validatedOutputData = parseResult.data;
   }
 
-  // 8. Reconciliación Determinista de Ejercicios contra Catálogo Activo (FASE C)
-  const tSafety = Date.now();
+  // 8. Reconciliación Determinista de Ejercicios contra Catálogo Activo + Validación Integral Estricta
+  const tReconcileAndIntegral = Date.now();
   const reconciliation = reconcilePlanTrainingExercises(
     validatedOutputData.planEntrenamiento,
     activeCatalog
   );
 
-  const planEntrenamientoReconciliado = reconciliation.plan;
-
-  // 9. Evaluación de Seguridad Biomecánica, Nutricional y Catálogo
-  const candidateOutput = {
+  const candidateOutput: PlanningAIOutput = {
     ...validatedOutputData,
-    planEntrenamiento: planEntrenamientoReconciliado,
+    planEntrenamiento: reconciliation.plan,
   };
 
+  const integralCheck = validateIntegralSingleLevelOutput({
+    output: candidateOutput,
+    input: sanitizedInput,
+    nivelObjetivoGeneracion,
+    catalog: activeCatalog,
+    reconciliationStats: {
+      sinReconocer: reconciliation.sinReconocer,
+      inactivosDetectados: reconciliation.inactivosDetectados,
+      discrepanciasDetectadas: reconciliation.discrepanciasDetectadas,
+    },
+  });
+
+  if (!integralCheck.valid) {
+    const errMsg =
+      integralCheck.error || "La propuesta no superó la validación integral de nivel único.";
+    logStage(correlationId, "integral_validation", Date.now() - tReconcileAndIntegral, {
+      valid: false,
+      nivelObjetivoGeneracion,
+    });
+    const generacionId = await persistErrorGeneration(
+      "db_persist_zod_error",
+      errMsg,
+      effectiveMetrics,
+      {
+        error: errMsg,
+        invalidPayload: candidateOutput,
+      }
+    );
+    return {
+      success: false,
+      correlationId,
+      generacionId,
+      perfilId: rawData.perfil.id,
+      socioId: rawData.socio.id,
+      nivelObjetivoGeneracion,
+      requiresHumanReview: true,
+      banderasAdvertencia: [errMsg],
+      metrics: effectiveMetrics,
+      error: errMsg,
+    };
+  }
+
+  // 9. Evaluación de Seguridad Biomecánica, Nutricional y Catálogo
+  const tSafety = Date.now();
   const safetyEvaluation = evaluatePlanningSafety(
     sanitizedInput,
     candidateOutput,
@@ -551,11 +568,15 @@ export async function executePlanningGeneration(
   logStage(correlationId, "reconcile_and_safety", Date.now() - tSafety, {
     requiresHumanReview: safetyEvaluation.requiresHumanReview,
     warningCount: safetyEvaluation.banderasAdvertencia.length,
+    nivelObjetivoGeneracion,
   });
 
-  // Actualizar banderas en el objeto resultante
-  const finalizedOutput = {
+  const finalizedOutput: PlanningAIOutput = {
     ...candidateOutput,
+    planEntrenamiento: {
+      ...candidateOutput.planEntrenamiento,
+      niveles: candidateOutput.planEntrenamiento.niveles.slice(0, 1),
+    },
     evaluacionSeguridad: {
       requiresHumanReview: safetyEvaluation.requiresHumanReview,
       banderasAdvertencia: safetyEvaluation.banderasAdvertencia,
@@ -602,6 +623,7 @@ export async function executePlanningGeneration(
 
     logStage(correlationId, "db_persist_success", Date.now() - tPersist, {
       estado: "GENERADO",
+      nivelObjetivoGeneracion,
       totalMs: Date.now() - pipelineStart,
     });
 
@@ -611,6 +633,7 @@ export async function executePlanningGeneration(
       generacionId: generacionRecord.id,
       perfilId: rawData.perfil.id,
       socioId: rawData.socio.id,
+      nivelObjetivoGeneracion,
       output: finalizedOutput,
       requiresHumanReview: safetyEvaluation.requiresHumanReview,
       banderasAdvertencia: safetyEvaluation.banderasAdvertencia,
@@ -628,6 +651,7 @@ export async function executePlanningGeneration(
       correlationId,
       perfilId: rawData.perfil.id,
       socioId: rawData.socio.id,
+      nivelObjetivoGeneracion,
       requiresHumanReview: true,
       banderasAdvertencia: [errorMsg],
       metrics: effectiveMetrics,

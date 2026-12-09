@@ -1,4 +1,5 @@
 import prisma from "../prisma";
+import { resolveNivelObjetivoGeneracion, TargetLevelOrigin } from "./target-level";
 
 export interface RawPlanningData {
   socio: {
@@ -64,6 +65,15 @@ export interface RawPlanningData {
     porcentajeGrasa: number | null;
     porcentajeMusculo: number | null;
   }>;
+  planEntrenamientoVigente?: {
+    id: string;
+    version: number;
+    activo: boolean;
+    estado: string;
+    nivelActual: number;
+  } | null;
+  nivelObjetivoGeneracion: number;
+  origenNivelObjetivo: TargetLevelOrigin;
 }
 
 /**
@@ -106,29 +116,47 @@ export async function collectPlanningData(socioId: string): Promise<RawPlanningD
     throw new Error(`El socio ${socio.codigo} no cuenta con un Perfil de Planificación activo.`);
   }
 
-  // 3. Obtener medidas físicas (actual y evolutiva)
-  const medidas = await prisma.medidaFisica.findMany({
-    where: { socioId },
-    orderBy: { fecha: "desc" },
-    take: 10,
-    select: {
-      fecha: true,
-      peso: true,
-      altura: true,
-      porcentajeGrasa: true,
-      porcentajeMusculo: true,
-      pecho: true,
-      cintura: true,
-      vientreBajo: true,
-      gluteos: true,
-      cuello: true,
-      hombros: true,
-      biceps: true,
-      antebrazos: true,
-      muslos: true,
-      cuadriceps: true,
-      pantorrillas: true,
-    },
+  // 3. Obtener medidas físicas (actual y evolutiva) y plan de entrenamiento vigente en paralelo
+  const [medidas, planEntrenamientoVigente] = await Promise.all([
+    prisma.medidaFisica.findMany({
+      where: { socioId },
+      orderBy: { fecha: "desc" },
+      take: 10,
+      select: {
+        fecha: true,
+        peso: true,
+        altura: true,
+        porcentajeGrasa: true,
+        porcentajeMusculo: true,
+        pecho: true,
+        cintura: true,
+        vientreBajo: true,
+        gluteos: true,
+        cuello: true,
+        hombros: true,
+        biceps: true,
+        antebrazos: true,
+        muslos: true,
+        cuadriceps: true,
+        pantorrillas: true,
+      },
+    }),
+    prisma.planEntrenamiento.findFirst({
+      where: { socioId, activo: true },
+      orderBy: { version: "desc" },
+      select: {
+        id: true,
+        version: true,
+        activo: true,
+        estado: true,
+        nivelActual: true,
+      },
+    }),
+  ]);
+
+  const targetResolution = resolveNivelObjetivoGeneracion({
+    activeTrainingPlan: planEntrenamientoVigente,
+    perfil,
   });
 
   const medidaActual = medidas.length > 0 ? medidas[0] : null;
@@ -189,5 +217,8 @@ export async function collectPlanningData(socioId: string): Promise<RawPlanningD
       : null,
     medidaActual,
     historialMedidas,
+    planEntrenamientoVigente: planEntrenamientoVigente || null,
+    nivelObjetivoGeneracion: targetResolution.nivelObjetivoGeneracion,
+    origenNivelObjetivo: targetResolution.origen,
   };
 }
