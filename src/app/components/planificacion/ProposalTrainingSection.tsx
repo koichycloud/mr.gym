@@ -483,7 +483,9 @@ export default function ProposalTrainingSection({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="badge badge-primary badge-sm font-bold">
-                  Nivel inicial recomendado: Nivel {training.nivelInicialRecomendado}
+                  {training.nivelesVisibles.length > 1
+                    ? `Nivel inicial recomendado: Nivel ${training.nivelInicialRecomendado}`
+                    : `Nivel objetivo vigente: Nivel ${training.nivelInicialRecomendado}`}
                 </span>
                 {recommendedLevelObj && (
                   <span className="font-bold text-xs text-base-content break-words">
@@ -492,7 +494,9 @@ export default function ProposalTrainingSection({
                 )}
               </div>
               <span className="text-[11px] font-semibold text-base-content/70">
-                {training.totalNivelesPlanificados} niveles previstos
+                {training.totalNivelesPlanificados > 1
+                  ? `${training.totalNivelesPlanificados} niveles previstos`
+                  : "Programa de nivel único vigente"}
               </span>
             </div>
             {training.justificacionNivelInicial && (
@@ -526,7 +530,11 @@ export default function ProposalTrainingSection({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h5 className="font-bold text-xs sm:text-sm uppercase tracking-wider text-base-content/80 flex items-center gap-1.5">
               <Layers className="w-4 h-4 text-primary shrink-0" />
-              <span>Planificación de progresión — Niveles previstos</span>
+              <span>
+                {training.nivelesVisibles.length > 1
+                  ? "Planificación de progresión — Niveles previstos"
+                  : "Rutina del nivel objetivo vigente"}
+              </span>
             </h5>
           </div>
 

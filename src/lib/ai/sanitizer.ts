@@ -7,6 +7,7 @@ import {
   NIVELES_PLANIFICACION,
 } from "../validations";
 import { RawPlanningData } from "./data-collector";
+import { resolveNivelObjetivoGeneracion } from "./target-level";
 
 /**
  * Limpia y sanitiza texto libre para mitigar prompt injections y eliminar caracteres de control.
@@ -138,6 +139,14 @@ export function sanitizePlanningAIInput(raw: RawPlanningData): PlanningAIInput {
     diasPreferidos.push(...defaultDays.slice(0, Math.min(raw.perfil.diasPorSemana, 7)));
   }
 
+  const resolvedTarget =
+    typeof raw.nivelObjetivoGeneracion === "number"
+      ? raw.nivelObjetivoGeneracion
+      : resolveNivelObjetivoGeneracion({
+          activeTrainingPlan: raw.planEntrenamientoVigente,
+          perfil: raw.perfil,
+        }).nivelObjetivoGeneracion;
+
   // 4. Construir objeto sanitizado
   const rawInputCandidate = {
     socio: {
@@ -156,6 +165,7 @@ export function sanitizePlanningAIInput(raw: RawPlanningData): PlanningAIInput {
       nivel: (NIVELES_PLANIFICACION as readonly string[]).includes(raw.perfil.nivel)
         ? (raw.perfil.nivel as (typeof NIVELES_PLANIFICACION)[number])
         : "INTERMEDIO",
+      nivelObjetivoGeneracion: resolvedTarget,
       tiempoEntrenando: sanitizeText(raw.perfil.tiempoEntrenando, 100),
       experienciaPrevia: sanitizeText(raw.perfil.experienciaPrevia, 500),
     },

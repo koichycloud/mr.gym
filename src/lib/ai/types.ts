@@ -2,7 +2,7 @@ import { PlanningAIInput, PlanningAIOutput } from "../validations";
 
 export type AIPartKind = "training" | "nutrition";
 
-export type AISegmentKind = "training" | "training_block_1" | "training_block_2" | "nutrition";
+export type AISegmentKind = "training_current_level" | "nutrition";
 
 export interface AIPartDiagnostics {
   part: AIPartKind;
@@ -25,8 +25,6 @@ export interface AIProviderMetrics {
   partes?: {
     training: AIPartDiagnostics;
     nutrition: AIPartDiagnostics;
-    trainingBlock1?: AIPartDiagnostics;
-    trainingBlock2?: AIPartDiagnostics;
   };
 }
 
@@ -53,12 +51,9 @@ export interface AIProviderResponse {
 }
 
 export interface SplitPlanningPrompts {
+  nivelObjetivoGeneracion: number;
   training: { systemPrompt: string; userPrompt: string };
   nutrition: { systemPrompt: string; userPrompt: string };
-  trainingBlocks?: {
-    block1: { systemPrompt: string; userPrompt: string };
-    block2: { systemPrompt: string; userPrompt: string };
-  };
 }
 
 export interface AIParallelGenerationOptions {
@@ -74,15 +69,11 @@ export interface AIParallelGenerationOptions {
 export interface AIParallelProviderResponse {
   success: boolean;
   trainingRawText?: string;
-  trainingBlock1RawText?: string;
-  trainingBlock2RawText?: string;
   nutritionRawText?: string;
   metrics?: AIProviderMetrics;
   partes: {
     training: AIPartDiagnostics;
     nutrition: AIPartDiagnostics;
-    trainingBlock1?: AIPartDiagnostics;
-    trainingBlock2?: AIPartDiagnostics;
   };
   error?: string;
   errorCode?: AIProviderErrorCode | "VALIDATION_ERROR";
@@ -116,6 +107,7 @@ export interface PlanningEngineResult {
   generacionId?: string;
   perfilId?: string;
   socioId?: string;
+  nivelObjetivoGeneracion?: number;
   output?: PlanningAIOutput;
   requiresHumanReview: boolean;
   banderasAdvertencia: string[];

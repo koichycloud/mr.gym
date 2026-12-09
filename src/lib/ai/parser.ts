@@ -1,15 +1,17 @@
 import {
+  PlanningAIInput,
   PlanningAIOutput,
   planningAIOutputSchema,
   TrainingAIOutput,
   trainingAIOutputSchema,
-  TrainingBlockPrimaryAIOutput,
-  trainingBlockPrimaryAIOutputSchema,
-  TrainingBlockContinuationAIOutput,
-  trainingBlockContinuationAIOutputSchema,
   NutritionAIOutput,
   nutritionAIOutputSchema,
+  PlanEntrenamientoJSON,
+  PlanAlimentacionJSON,
 } from "../validations";
+import { calcularRangoEjerciciosPorDuracion } from "./volume-rules";
+import { CatalogExerciseItem, normalizeExerciseName } from "./catalog-helper";
+import { resolveTargetLevelFromInput } from "./target-level";
 import { z } from "zod";
 
 export interface ParseResult {
@@ -36,6 +38,13 @@ export interface NutritionParseResult {
   validationDetails?: any;
 }
 
+export interface IntegralValidationResult {
+  valid: boolean;
+  error?: string;
+}
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /**
  * Limpia y extrae un bloque JSON de una respuesta de texto generada por IA.
  */
@@ -49,16 +58,13 @@ export function extractJsonFromResponse(rawText: string): string {
   // Remover bloques markdown ```json ... ``` o ``` ... ```
   if (text.startsWith("```")) {
     const lines = text.split("\n");
-    // Remover primera línea con ```json o ```
     lines.shift();
-    // Remover última línea si termina con ```
     if (lines.length > 0 && lines[lines.length - 1].trim().startsWith("```")) {
       lines.pop();
     }
     text = lines.join("\n").trim();
   }
 
-  // Buscar primer '{' y último '}' por si hay texto conversacional circundante
   const firstBrace = text.indexOf("{");
   const lastBrace = text.lastIndexOf("}");
 
@@ -116,116 +122,256 @@ function parseJsonWithZodSchema<T>(
 }
 
 /**
- * Parsea el texto del proveedor y lo valida exhaustivamente contra el schema Zod.
+ * Parsea el texto del proveedor y lo valida exhaustivamente contra planningAIOutputSchema (exactamente 1 nivel).
  */
 export function parseAndValidateAIOutput(rawText: string): ParseResult {
   return parseJsonWithZodSchema(rawText, planningAIOutputSchema, "");
 }
 
 /**
- * Parsea y valida exclusivamente la respuesta completa de 6 niveles de Entrenamiento.
+ * Parsea y valida exclusivamente la respuesta de Entrenamiento (exactamente 1 nivel objetivo vigente).
  */
 export function parseAndValidateTrainingAIOutput(rawText: string): TrainingParseResult {
-  return parseJsonWithZodSchema(rawText, trainingAIOutputSchema, "entrenamiento");
+  return parseJsonWithZodSchema(rawText, trainingAIOutputSchema, "entrenamiento (nivel vigente)");
 }
 
 /**
- * Parsea y valida el Bloque 1 de Entrenamiento (Niveles 1-3 + encabezado).
- */
-export function parseAndValidateTrainingBlockPrimaryOutput(rawText: string): {
-  success: boolean;
-  data?: TrainingBlockPrimaryAIOutput;
-  rawJson?: any;
-  error?: string;
-  validationDetails?: any;
-} {
-  return parseJsonWithZodSchema(
-    rawText,
-    trainingBlockPrimaryAIOutputSchema,
-    "entrenamiento (bloque 1: niveles 1-3)"
-  );
-}
-
-/**
- * Parsea y valida el Bloque 2 de Entrenamiento (Niveles 4-6).
- */
-export function parseAndValidateTrainingBlockContinuationOutput(rawText: string): {
-  success: boolean;
-  data?: TrainingBlockContinuationAIOutput;
-  rawJson?: any;
-  error?: string;
-  validationDetails?: any;
-} {
-  return parseJsonWithZodSchema(
-    rawText,
-    trainingBlockContinuationAIOutputSchema,
-    "entrenamiento (bloque 2: niveles 4-6)"
-  );
-}
-
-/**
- * Unifica los bloques de entrenamiento (1-3 y 4-6) y valida el contrato completo
- * de 6 niveles (trainingAIOutputSchema) antes de integrarlo con alimentación.
- */
-export function unifyTrainingBlocksAIOutput(
-  block1: TrainingBlockPrimaryAIOutput,
-  block2: TrainingBlockContinuationAIOutput
-): TrainingParseResult {
-  const combinedCandidate = {
-    metadataGeneracion: block1.metadataGeneracion,
-    planEntrenamiento: {
-      ...block1.planEntrenamiento,
-      niveles: [...block1.planEntrenamiento.niveles, ...block2.niveles].sort(
-        (a, b) => a.numeroNivel - b.numeroNivel
-      ),
-    },
-    evaluacionSeguridad: {
-      requiresHumanReview:
-        Boolean(block1.evaluacionSeguridad.requiresHumanReview) ||
-        Boolean(block2.evaluacionSeguridad.requiresHumanReview),
-      banderasAdvertencia: Array.from(
-        new Set([
-          ...(block1.evaluacionSeguridad.banderasAdvertencia || []),
-          ...(block2.evaluacionSeguridad.banderasAdvertencia || []),
-        ])
-      ),
-      observacionesMedicasDeclaradas:
-        block1.evaluacionSeguridad.observacionesMedicasDeclaradas ||
-        block2.evaluacionSeguridad.observacionesMedicasDeclaradas ||
-        "",
-    },
-  };
-
-  const validated = trainingAIOutputSchema.safeParse(combinedCandidate);
-  if (!validated.success) {
-    const errorMessages = validated.error.issues.map(
-      (issue) => `[${issue.path.join(".") || "training"}]: ${issue.message}`
-    );
-    return {
-      success: false,
-      rawJson: combinedCandidate,
-      error: `La unificación de bloques de entrenamiento no cumple con el esquema requerido:\n- ${errorMessages.slice(0, 5).join("\n- ")}`,
-      validationDetails: validated.error.format(),
-    };
-  }
-
-  return {
-    success: true,
-    data: validated.data,
-    rawJson: combinedCandidate,
-  };
-}
-
-/**
- * Parsea y valida exclusivamente la respuesta de la Llamada B (Alimentación).
+ * Parsea y valida exclusivamente la respuesta de Alimentación (>= 20 recetas).
  */
 export function parseAndValidateNutritionAIOutput(rawText: string): NutritionParseResult {
   return parseJsonWithZodSchema(rawText, nutritionAIOutputSchema, "alimentación");
 }
 
+function validateTrainingStructureAgainstTarget(params: {
+  planEntrenamiento: PlanEntrenamientoJSON;
+  metadataNivel: number;
+  input: PlanningAIInput;
+  nivelObjetivoGeneracion: number;
+  catalog?: CatalogExerciseItem[];
+}): IntegralValidationResult {
+  const { planEntrenamiento, metadataNivel, input, nivelObjetivoGeneracion, catalog } = params;
+
+  if (!Array.isArray(planEntrenamiento.niveles) || planEntrenamiento.niveles.length !== 1) {
+    return {
+      valid: false,
+      error: `El plan de entrenamiento debe contener exactamente 1 nivel (recibidos: ${planEntrenamiento.niveles?.length || 0}).`,
+    };
+  }
+
+  const nivel = planEntrenamiento.niveles[0];
+  if (nivel.numeroNivel !== nivelObjetivoGeneracion) {
+    return {
+      valid: false,
+      error: `El nivel generado (Nivel ${nivel.numeroNivel}) no coincide con nivelObjetivoGeneracion (${nivelObjetivoGeneracion}).`,
+    };
+  }
+
+  if (metadataNivel !== nivelObjetivoGeneracion) {
+    return {
+      valid: false,
+      error: `metadataGeneracion.nivelInicialRecomendado (${metadataNivel}) no coincide con nivelObjetivoGeneracion (${nivelObjetivoGeneracion}).`,
+    };
+  }
+
+  const diasEsperados = input.disponibilidad?.diasPorSemana;
+  if (typeof diasEsperados === "number" && planEntrenamiento.frecuenciaSemanal !== diasEsperados) {
+    return {
+      valid: false,
+      error: `frecuenciaSemanal (${planEntrenamiento.frecuenciaSemanal}) no coincide con la disponibilidad acordada (${diasEsperados} días/semana).`,
+    };
+  }
+
+  if (nivel.sesiones.length !== planEntrenamiento.frecuenciaSemanal) {
+    return {
+      valid: false,
+      error: `Número de sesiones (${nivel.sesiones.length}) inconsistente con frecuenciaSemanal (${planEntrenamiento.frecuenciaSemanal}).`,
+    };
+  }
+
+  // Verificar sesiones duplicadas
+  const seenSessionNames = new Set<string>();
+  const seenSessionDays = new Set<string>();
+  const duracionMinutos = input.disponibilidad?.duracionMinutosPorSesion || 60;
+  const rangoVolumen = calcularRangoEjerciciosPorDuracion(duracionMinutos);
+
+  const catalogById = new Map<string, CatalogExerciseItem>();
+  if (catalog && catalog.length > 0) {
+    for (const item of catalog) {
+      catalogById.set(item.id, item);
+    }
+  }
+
+  for (const sesion of nivel.sesiones) {
+    const normNombre = sesion.nombre.trim().toLowerCase();
+    if (seenSessionNames.has(normNombre)) {
+      return {
+        valid: false,
+        error: `Sesión duplicada detectada en Nivel ${nivel.numeroNivel}: "${sesion.nombre}".`,
+      };
+    }
+    seenSessionNames.add(normNombre);
+
+    const diaNorm = sesion.dia?.trim().toLowerCase();
+    if (diaNorm) {
+      if (seenSessionDays.has(diaNorm)) {
+        return {
+          valid: false,
+          error: `Día de sesión duplicado detectado en Nivel ${nivel.numeroNivel}: "${sesion.dia}".`,
+        };
+      }
+      seenSessionDays.add(diaNorm);
+    }
+
+    const totalEj = sesion.ejercicios.length;
+    if (totalEj < rangoVolumen.min || totalEj > rangoVolumen.max) {
+      return {
+        valid: false,
+        error: `Volumen fuera de rango en "${sesion.nombre}": ${totalEj} ejercicios (requerido ${rangoVolumen.min}–${rangoVolumen.max} para ${duracionMinutos} min).`,
+      };
+    }
+
+    const seenExKeys = new Set<string>();
+    for (const ej of sesion.ejercicios) {
+      const hasTempo = typeof ej.tempo === "string" && ej.tempo.trim().length > 0;
+      const hasRpe = typeof ej.rpe === "number" && Number.isFinite(ej.rpe) && ej.rpe >= 1 && ej.rpe <= 10;
+      if (!hasTempo || !hasRpe) {
+        return {
+          valid: false,
+          error: `Parámetros de prescripción incompletos en "${ej.nombre}" (${sesion.nombre}): se requiere tempo y RPE válidos.`,
+        };
+      }
+
+      const exKey = `${ej.ejercicioId || ""}::${normalizeExerciseName(ej.nombre)}`;
+      const nameKey = normalizeExerciseName(ej.nombre);
+      if (seenExKeys.has(nameKey) || (ej.ejercicioId && seenExKeys.has(ej.ejercicioId))) {
+        return {
+          valid: false,
+          error: `Ejercicio repetido dentro de la sesión "${sesion.nombre}": "${ej.nombre}".`,
+        };
+      }
+      seenExKeys.add(nameKey);
+      if (ej.ejercicioId) seenExKeys.add(ej.ejercicioId);
+      seenExKeys.add(exKey);
+
+      if (catalog && catalog.length > 0) {
+        if (!ej.ejercicioId || !UUID_REGEX.test(ej.ejercicioId)) {
+          return {
+            valid: false,
+            error: `El ejercicio "${ej.nombre}" en "${sesion.nombre}" no contiene un UUID válido del catálogo activo.`,
+          };
+        }
+        const catItem = catalogById.get(ej.ejercicioId);
+        if (!catItem) {
+          return {
+            valid: false,
+            error: `Ejercicio inexistente en catálogo: "${ej.nombre}" (${ej.ejercicioId}).`,
+          };
+        }
+        if (!catItem.activo) {
+          return {
+            valid: false,
+            error: `Ejercicio inactivo prescrito en "${sesion.nombre}": "${catItem.nombre}".`,
+          };
+        }
+        const catNorm = normalizeExerciseName(catItem.nombre);
+        const ejNorm = normalizeExerciseName(ej.nombre);
+        if (catNorm !== ejNorm && !ejNorm.includes(catNorm) && !catNorm.includes(ejNorm)) {
+          return {
+            valid: false,
+            error: `Discrepancia de catálogo en "${sesion.nombre}": UUID ${ej.ejercicioId} corresponde a "${catItem.nombre}", no a "${ej.nombre}".`,
+          };
+        }
+      }
+    }
+  }
+
+  return { valid: true };
+}
+
+function validateNutritionCompleteness(planAlimentacion: PlanAlimentacionJSON): IntegralValidationResult {
+  if (!Array.isArray(planAlimentacion.recetas) || planAlimentacion.recetas.length < 20) {
+    return {
+      valid: false,
+      error: `El plan nutricional debe contener al menos 20 recetas completas (recibidas: ${planAlimentacion.recetas?.length || 0}).`,
+    };
+  }
+
+  const seenIds = new Set<string>();
+  const seenNames = new Set<string>();
+  for (const receta of planAlimentacion.recetas) {
+    const idNorm = receta.idReceta.trim().toLowerCase();
+    const nameNorm = receta.nombre.trim().toLowerCase();
+    if (seenIds.has(idNorm)) {
+      return { valid: false, error: `ID de receta duplicado: ${receta.idReceta}.` };
+    }
+    if (seenNames.has(nameNorm)) {
+      return { valid: false, error: `Nombre de receta duplicado: ${receta.nombre}.` };
+    }
+    seenIds.add(idNorm);
+    seenNames.add(nameNorm);
+
+    const hasIngredientes =
+      (Array.isArray(receta.ingredientesDetalle) && receta.ingredientesDetalle.length > 0) ||
+      (Array.isArray(receta.ingredientes) && receta.ingredientes.length > 0);
+    if (!hasIngredientes || !receta.macrosPorcion || !Array.isArray(receta.instrucciones) || receta.instrucciones.length === 0) {
+      return {
+        valid: false,
+        error: `Receta incompleta detectada ("${receta.nombre}"): faltan ingredientes, macronutrientes o instrucciones.`,
+      };
+    }
+  }
+
+  return { valid: true };
+}
+
 /**
- * Unifica las salidas validadas de Entrenamiento y Alimentación en el contrato
- * original PlanningAIOutput y ejecuta la validación Zod integral completa.
+ * Validación temprana por rama en flujo paralelo (`training_current_level` o `nutrition`).
+ */
+export function validateTrainingBranchForTarget(
+  rawText: string,
+  input: PlanningAIInput,
+  catalog?: CatalogExerciseItem[]
+): { valid: boolean; data?: TrainingAIOutput; error?: string; rawJson?: any } {
+  const parsed = parseAndValidateTrainingAIOutput(rawText);
+  if (!parsed.success || !parsed.data) {
+    return { valid: false, error: parsed.error, rawJson: parsed.rawJson };
+  }
+
+  const targetLevel = resolveTargetLevelFromInput(input);
+  const check = validateTrainingStructureAgainstTarget({
+    planEntrenamiento: parsed.data.planEntrenamiento,
+    metadataNivel: parsed.data.metadataGeneracion.nivelInicialRecomendado,
+    input,
+    nivelObjetivoGeneracion: targetLevel,
+    catalog,
+  });
+
+  if (!check.valid) {
+    return { valid: false, error: check.error, rawJson: parsed.rawJson };
+  }
+
+  return { valid: true, data: parsed.data, rawJson: parsed.rawJson };
+}
+
+export function validateNutritionBranchCompleteness(
+  rawText: string
+): { valid: boolean; data?: NutritionAIOutput; error?: string; rawJson?: any } {
+  const parsed = parseAndValidateNutritionAIOutput(rawText);
+  if (!parsed.success || !parsed.data) {
+    return { valid: false, error: parsed.error, rawJson: parsed.rawJson };
+  }
+
+  const check = validateNutritionCompleteness(parsed.data.planAlimentacion);
+  if (!check.valid) {
+    return { valid: false, error: check.error, rawJson: parsed.rawJson };
+  }
+
+  return { valid: true, data: parsed.data, rawJson: parsed.rawJson };
+}
+
+/**
+ * Unifica las salidas validadas de `training_current_level` y `nutrition` en PlanningAIOutput
+ * sin conservar niveles adicionales y ejecutando validación Zod integral.
  */
 export function unifyAndValidateSplitAIOutput(
   trainingData: TrainingAIOutput,
@@ -233,7 +379,10 @@ export function unifyAndValidateSplitAIOutput(
 ): ParseResult {
   const combinedCandidate = {
     metadataGeneracion: trainingData.metadataGeneracion,
-    planEntrenamiento: trainingData.planEntrenamiento,
+    planEntrenamiento: {
+      ...trainingData.planEntrenamiento,
+      niveles: trainingData.planEntrenamiento.niveles.slice(0, 1),
+    },
     planAlimentacion: nutritionData.planAlimentacion,
     evaluacionSeguridad: {
       requiresHumanReview:
@@ -271,4 +420,67 @@ export function unifyAndValidateSplitAIOutput(
     data: integralValidation.data,
     rawJson: combinedCandidate,
   };
+}
+
+/**
+ * Validación integral estricta posterior a la unificación y reconciliación del catálogo:
+ * garantiza exactamente 1 nivel coincidente con `nivelObjetivoGeneracion`, frecuencia, sesiones únicas,
+ * volumen, parámetros de prescripción completos, catálogo activo sin discrepancias, seguridad y 20+ recetas completas.
+ */
+export function validateIntegralSingleLevelOutput(params: {
+  output: PlanningAIOutput;
+  input: PlanningAIInput;
+  nivelObjetivoGeneracion: number;
+  catalog?: CatalogExerciseItem[];
+  reconciliationStats?: {
+    sinReconocer: number;
+    inactivosDetectados: number;
+    discrepanciasDetectadas: number;
+  };
+}): IntegralValidationResult {
+  const { output, input, nivelObjetivoGeneracion, catalog, reconciliationStats } = params;
+
+  const schemaCheck = planningAIOutputSchema.safeParse(output);
+  if (!schemaCheck.success) {
+    const issue = schemaCheck.error.issues[0];
+    return {
+      valid: false,
+      error: issue ? `[${issue.path.join(".") || "root"}]: ${issue.message}` : "Contrato Zod inválido.",
+    };
+  }
+
+  if (reconciliationStats) {
+    if (reconciliationStats.discrepanciasDetectadas > 0) {
+      return {
+        valid: false,
+        error: `Reconciliación fallida: se detectaron ${reconciliationStats.discrepanciasDetectadas} discrepancia(s) entre UUID y nombre de ejercicio.`,
+      };
+    }
+    if (reconciliationStats.inactivosDetectados > 0) {
+      return {
+        valid: false,
+        error: `Catálogo inválido: se prescribieron ${reconciliationStats.inactivosDetectados} ejercicio(s) inactivo(s).`,
+      };
+    }
+    if (catalog && catalog.length > 0 && reconciliationStats.sinReconocer > 0) {
+      return {
+        valid: false,
+        error: `Catálogo inválido: ${reconciliationStats.sinReconocer} ejercicio(s) no existen en el catálogo activo.`,
+      };
+    }
+  }
+
+  const trainCheck = validateTrainingStructureAgainstTarget({
+    planEntrenamiento: output.planEntrenamiento,
+    metadataNivel: output.metadataGeneracion.nivelInicialRecomendado,
+    input,
+    nivelObjetivoGeneracion,
+    catalog,
+  });
+  if (!trainCheck.valid) return trainCheck;
+
+  const nutCheck = validateNutritionCompleteness(output.planAlimentacion);
+  if (!nutCheck.valid) return nutCheck;
+
+  return { valid: true };
 }

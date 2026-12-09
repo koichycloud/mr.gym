@@ -253,6 +253,7 @@ export const planningAIInputSchema = z.object({
         principal: z.enum(OBJETIVOS_PLANIFICACION),
         secundario: z.string().max(250).optional().nullable(),
         nivel: z.enum(NIVELES_PLANIFICACION),
+        nivelObjetivoGeneracion: z.number().int().min(1).max(6).optional(),
         tiempoEntrenando: z.string().max(100).optional().nullable(),
         experienciaPrevia: z.string().max(500).optional().nullable(),
     }),
@@ -285,7 +286,7 @@ export const planningAIInputSchema = z.object({
 
 export type PlanningAIInput = z.infer<typeof planningAIInputSchema>
 
-// 2. ESTRUCTURA JSON PLAN DE ENTRENAMIENTO (6 NIVELES)
+// 2. ESTRUCTURA JSON PLAN DE ENTRENAMIENTO (NIVEL ÚNICO OBJETIVO VIGENTE)
 export const ejercicioAISchema = z.object({
     // FASE C: ejercicioId es string UUID o null/ausente para compatibilidad y reconciliación determinista.
     ejercicioId: z.string().optional().nullable().transform((val) => (val && val.trim().length > 0 ? val.trim() : null)),
@@ -332,22 +333,32 @@ export const nivelEntrenamientoAISchema = z.object({
     }).optional().nullable(),
 })
 
+/**
+ * Schema estricto para nuevas generaciones y planes de un único nivel objetivo.
+ * Rechaza 0 niveles o >= 2 niveles y valida consistencia con frecuencia semanal.
+ */
 export const planEntrenamientoJSONSchema = z.object({
     titulo: z.string().min(1, "Título de plan requerido"),
     descripcionGeneral: z.string().min(1, "Descripción requerida"),
     splitSugerido: z.string().max(100).optional().nullable(),
     frecuenciaSemanal: z.number().int().min(1).max(7),
-    niveles: z.array(nivelEntrenamientoAISchema).length(6, "El plan de entrenamiento debe contener exactamente 6 niveles"),
-}).refine(
-    (data) => {
-        const niveles = data.niveles.map((n) => n.numeroNivel)
-        const sorted = [...niveles].sort((a, b) => a - b)
-        return JSON.stringify(sorted) === JSON.stringify([1, 2, 3, 4, 5, 6])
-    },
-    { message: "Los 6 niveles deben ser exactamente 1, 2, 3, 4, 5 y 6 sin duplicados" }
-)
+    niveles: z.array(nivelEntrenamientoAISchema).length(1, "El plan de entrenamiento debe contener exactamente 1 nivel (nivel objetivo vigente)"),
+})
 
 export type PlanEntrenamientoJSON = z.infer<typeof planEntrenamientoJSONSchema>
+
+/**
+ * Schema de compatibilidad exclusivamente para lectura/aprobación de planes o propuestas históricas multi-nivel.
+ */
+export const historicalPlanEntrenamientoJSONSchema = z.object({
+    titulo: z.string().min(1, "Título de plan requerido"),
+    descripcionGeneral: z.string().min(1, "Descripción requerida"),
+    splitSugerido: z.string().max(100).optional().nullable(),
+    frecuenciaSemanal: z.number().int().min(1).max(7),
+    niveles: z.array(nivelEntrenamientoAISchema).min(1).max(6),
+})
+
+export type HistoricalPlanEntrenamientoJSON = z.infer<typeof historicalPlanEntrenamientoJSONSchema>
 
 // 3. ESTRUCTURA JSON PLAN ALIMENTARIO (20+ RECETAS, INGREDIENTES DETALLADOS Y MACRONUTRIENTES)
 
@@ -444,7 +455,7 @@ export const planAlimentacionJSONSchema = z.object({
 
 export type PlanAlimentacionJSON = z.infer<typeof planAlimentacionJSONSchema>
 
-// 4. OUTPUT DEL MOTOR IA COMPLETO
+// 4. OUTPUT DEL MOTOR IA COMPLETO (NIVEL ÚNICO OBJETIVO + PLAN ALIMENTARIO)
 export const planningAIOutputSchema = z.object({
     metadataGeneracion: z.object({
         versionSchema: z.literal("2.0"),
@@ -461,11 +472,37 @@ export const planningAIOutputSchema = z.object({
         observacionesMedicasDeclaradas: z.string(),
         alergiasDetectadasYMitigadas: z.array(z.string()),
     }),
-})
+}).refine(
+    (data) => data.planEntrenamiento.niveles[0]?.numeroNivel === data.metadataGeneracion.nivelInicialRecomendado,
+    { message: "El nivel generado debe coincidir exactamente con metadataGeneracion.nivelInicialRecomendado" }
+)
 
 export type PlanningAIOutput = z.infer<typeof planningAIOutputSchema>
 
-// 4B. ESQUEMAS SEPARADOS PARA GENERACIÓN PARALELA (ENTRENAMIENTO + ALIMENTACIÓN)
+/**
+ * Schema histórico multi-nivel conservado solo para compatibilidad de lectura/aprobación de registros previos.
+ */
+export const historicalPlanningAIOutputSchema = z.object({
+    metadataGeneracion: z.object({
+        versionSchema: z.literal("2.0"),
+        timestamp: z.string(),
+        resumenEstrategia: z.string().min(1),
+        nivelInicialRecomendado: z.number().int().min(1).max(6),
+        justificacionNivelInicial: z.string().min(1),
+    }),
+    planEntrenamiento: historicalPlanEntrenamientoJSONSchema,
+    planAlimentacion: planAlimentacionJSONSchema,
+    evaluacionSeguridad: z.object({
+        requiresHumanReview: z.boolean(),
+        banderasAdvertencia: z.array(z.string()),
+        observacionesMedicasDeclaradas: z.string(),
+        alergiasDetectadasYMitigadas: z.array(z.string()),
+    }),
+})
+
+export type HistoricalPlanningAIOutput = z.infer<typeof historicalPlanningAIOutputSchema>
+
+// 4B. ESQUEMAS SEPARADOS PARA GENERACIÓN PARALELA EN 2 RAMAS (training_current_level + nutrition)
 export const trainingAIOutputSchema = z.object({
     metadataGeneracion: z.object({
         versionSchema: z.literal("2.0"),
@@ -480,43 +517,12 @@ export const trainingAIOutputSchema = z.object({
         banderasAdvertencia: z.array(z.string()),
         observacionesMedicasDeclaradas: z.string(),
     }),
-})
+}).refine(
+    (data) => data.planEntrenamiento.niveles[0]?.numeroNivel === data.metadataGeneracion.nivelInicialRecomendado,
+    { message: "El nivel generado debe coincidir exactamente con metadataGeneracion.nivelInicialRecomendado" }
+)
 
 export type TrainingAIOutput = z.infer<typeof trainingAIOutputSchema>
-
-export function createPlanEntrenamientoBloqueSchema(expectedLevels: readonly number[]) {
-    const expectedSorted = [...expectedLevels].sort((a, b) => a - b)
-    return z.array(nivelEntrenamientoAISchema)
-        .length(expectedSorted.length, `El bloque de entrenamiento debe contener exactamente ${expectedSorted.length} niveles`)
-        .refine(
-            (niveles) => {
-                const sorted = niveles.map((n) => n.numeroNivel).sort((a, b) => a - b)
-                return JSON.stringify(sorted) === JSON.stringify(expectedSorted)
-            },
-            { message: `Los niveles del bloque deben ser exactamente ${expectedSorted.join(", ")} sin duplicados` }
-        )
-}
-
-export const trainingBlockPrimaryAIOutputSchema = z.object({
-    metadataGeneracion: trainingAIOutputSchema.shape.metadataGeneracion,
-    planEntrenamiento: z.object({
-        titulo: z.string().min(1, "Título de plan requerido"),
-        descripcionGeneral: z.string().min(1, "Descripción requerida"),
-        splitSugerido: z.string().max(100).optional().nullable(),
-        frecuenciaSemanal: z.number().int().min(1).max(7),
-        niveles: createPlanEntrenamientoBloqueSchema([1, 2, 3]),
-    }),
-    evaluacionSeguridad: trainingAIOutputSchema.shape.evaluacionSeguridad,
-})
-
-export type TrainingBlockPrimaryAIOutput = z.infer<typeof trainingBlockPrimaryAIOutputSchema>
-
-export const trainingBlockContinuationAIOutputSchema = z.object({
-    niveles: createPlanEntrenamientoBloqueSchema([4, 5, 6]),
-    evaluacionSeguridad: trainingAIOutputSchema.shape.evaluacionSeguridad,
-})
-
-export type TrainingBlockContinuationAIOutput = z.infer<typeof trainingBlockContinuationAIOutputSchema>
 
 export const nutritionAIOutputSchema = z.object({
     planAlimentacion: planAlimentacionJSONSchema,

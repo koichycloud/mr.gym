@@ -612,6 +612,45 @@ async function runTests() {
     });
     assert(!hitlReject.success, "Regla HITL bloquea aprobación sin confirmación explícita cuando requiresHumanReview=true");
     ok("4b. Integridad confirmada: cero mutaciones al consultar y reglas HITL intactas");
+
+    // 4d. Propuesta nueva de nivel único (1 nivel vigente): presentador y HTML del entrenador sin plurales falsos ni etapas futuras
+    const singleLevelRaw = {
+      ...rawOutput,
+      planEntrenamiento: {
+        ...rawOutput.planEntrenamiento,
+        niveles: [rawOutput.planEntrenamiento.niveles[1]],
+      },
+    };
+    const singleTrainerView = buildProposalPresentation({
+      generacion: { ...baseGeneracion, rawOutput: singleLevelRaw },
+      authContext: { userRole: "ENTRENADOR", permissions: ["PLANES_PERSONALIZADOS_GESTIONAR"] },
+      socioInfo,
+    });
+    assert(
+      singleTrainerView.training.nivelesVisibles.length === 1 &&
+        singleTrainerView.header.totalNiveles === 1 &&
+        singleTrainerView.header.totalSesionesNivelPrincipal === 3,
+      "Propuesta de nivel único conserva 1 nivel visible y 3 sesiones principales para el entrenador"
+    );
+    const singleTrainerHtml = renderToStaticMarkup(
+      React.createElement(ProposalViewerModal, {
+        generacion: { ...baseGeneracion, rawOutput: singleLevelRaw },
+        onClose: () => {},
+        onApprove: () => {},
+        canManage: true,
+        userRole: "ENTRENADOR",
+        permissions: ["PLANES_PERSONALIZADOS_GESTIONAR"],
+        socioInfo,
+      })
+    );
+    assert(
+      singleTrainerHtml.includes("Nivel objetivo vigente: Nivel 2") &&
+        singleTrainerHtml.includes("Programa de nivel único vigente") &&
+        singleTrainerHtml.includes("Rutina del nivel objetivo vigente") &&
+        !singleTrainerHtml.includes("1 niveles"),
+      "HTML de propuesta nueva muestra etiquetas de nivel único sin decir '1 niveles' ni etapas futuras"
+    );
+    ok("4c. Vista de propuesta de nivel único validada manteniendo compatibilidad histórica multi-nivel");
   } finally {
     await prisma.generacionIA.deleteMany({ where: { id: tempGen.id } });
     await prisma.perfilPlanificacion.deleteMany({ where: { id: tempPerfil.id } });

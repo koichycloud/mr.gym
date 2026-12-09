@@ -387,7 +387,7 @@ export default function PlanIASection({
             </h3>
           </div>
           <p className="text-xs sm:text-sm text-base-content/80">
-            Genera propuestas de entrenamiento progresivo (6 niveles) y nutrición adaptable (20+ recetas) basadas en el perfil físico y biométrico del socio.
+            Genera propuestas personalizadas para el nivel objetivo vigente del socio y nutrición adaptable (20+ recetas) basadas en su perfil físico y biométrico.
           </p>
           {perfilActivo ? (
             <div className="flex items-center gap-3 pt-1 text-xs text-base-content/70 flex-wrap">

@@ -1122,7 +1122,7 @@ export default function PlanificacionTab({
                   Generando propuesta personalizada con Gemini ({generationElapsedSec}s)...
                 </p>
                 <p className="text-xs text-base-content/70">
-                  El proceso completo (6 niveles de entrenamiento + 20 recetas + validación de seguridad) suele tomar entre 30 y 60 segundos. No recargue la página.
+                  El proceso completo (rutina del nivel objetivo vigente + 20+ recetas + validación de seguridad) se genera en paralelo y suele tomar entre 20 y 45 segundos. No recargue la página.
                 </p>
               </div>
             </div>

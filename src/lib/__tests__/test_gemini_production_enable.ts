@@ -710,7 +710,7 @@ async function runSuite() {
       const geminiIncomplete = new GeminiAIPlanningProvider(undefined, 15000, "gemini-3.6-flash", incompleteClient);
       const rawIncomplete = await geminiIncomplete.generateStructuredPlan(sampleInput, samplePrompt);
       const parseIncomplete = parseAndValidateAIOutput(rawIncomplete.rawText || "");
-      assert(parseIncomplete.success === false, "Zod rechaza respuesta incompleta de Gemini (<6 niveles / <20 recetas)");
+      assert(parseIncomplete.success === false, "Zod rechaza respuesta incompleta de Gemini (sin nivel objetivo / <20 recetas)");
     }
   );
 

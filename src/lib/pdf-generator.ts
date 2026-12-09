@@ -444,7 +444,14 @@ export function generateCombinedPlanPDF(
 
   doc.setFontSize(12);
   doc.setFont("helvetica", "normal");
-  doc.text("Entrenamiento (6 Niveles) + Plan Nutricional (20+ Recetas)", pageWidth / 2, 85, { align: "center" });
+  const nivelesCount = Array.isArray(trainingData.niveles) ? trainingData.niveles.length : 0;
+  const trainingSubtitle =
+    nivelesCount === 1 && trainingData.niveles[0]
+      ? `Entrenamiento (Nivel ${trainingData.niveles[0].numeroNivel})`
+      : nivelesCount > 1
+      ? `Entrenamiento (${nivelesCount} Niveles)`
+      : "Entrenamiento Personalizado";
+  doc.text(`${trainingSubtitle} + Plan Nutricional (20+ Recetas)`, pageWidth / 2, 85, { align: "center" });
 
   doc.setLineWidth(1);
   doc.setDrawColor(59, 130, 246);

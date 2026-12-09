@@ -2,12 +2,15 @@ import { PlanningAIInput, PlanningAIOutput } from "../validations";
 import { AIPlanningProvider, AIProviderResponse } from "./types";
 import { calcularRangoEjerciciosPorDuracion } from "./volume-rules";
 import { getActiveExerciseCatalog, normalizeExerciseName, CatalogExerciseItem } from "./catalog-helper";
+import { resolveTargetLevelFromInput } from "./target-level";
 
 export type MockProviderBehavior =
   | "VALID"
   | "INVALID_JSON"
   | "LESS_THAN_6_LEVELS"
   | "MORE_THAN_6_LEVELS"
+  | "MULTIPLE_LEVELS"
+  | "WRONG_TARGET_LEVEL"
   | "LESS_THAN_20_RECIPES"
   | "DUPLICATE_RECIPES"
   | "SIMULATED_ERROR"
@@ -409,72 +412,70 @@ export class MockAIPlanningProvider implements AIPlanningProvider {
     const rangoVolumen = calcularRangoEjerciciosPorDuracion(duracionSesionMinutos);
     const cantidadEjerciciosObjetivo = rangoVolumen.sugerido;
 
-    // Generar 6 niveles o cantidad según behavior
-    let numNiveles = 6;
-    if (this.behavior === "LESS_THAN_6_LEVELS") numNiveles = 4;
-    if (this.behavior === "MORE_THAN_6_LEVELS") numNiveles = 7;
+    const nivelObjetivo = resolveTargetLevelFromInput(input);
+    const diasPorSemana = Math.max(1, Math.min(7, input?.disponibilidad?.diasPorSemana || 3));
+    const defaultWeekDays = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
+    const diasPreferidos = Array.isArray(input?.disponibilidad?.diasPreferidos) && input.disponibilidad.diasPreferidos.length > 0
+      ? input.disponibilidad.diasPreferidos
+      : defaultWeekDays;
 
-    const diasPreferidos = input?.disponibilidad?.diasPreferidos || ["Lunes", "Miércoles", "Viernes"];
-    const diasPlan = diasPreferidos.length > 0 ? diasPreferidos : ["Lunes", "Miércoles", "Viernes"];
+    const pools = [POOL_TORSO_EMPUJE, POOL_PIERNA_TRACCION, POOL_FULLBODY_FUNCIONAL];
+    const focusNames = [
+      "Torso y Empuje",
+      "Pierna y Tracción",
+      "Full Body Funcional",
+      "Fuerza e Hipertrofia Superior",
+      "Tren Inferior y Core",
+      "Acondicionamiento Mixto",
+      "Movilidad y Control Motor",
+    ];
 
-    const niveles = Array.from({ length: numNiveles }).map((_, idx) => {
-      const n = idx + 1;
+    const buildLevelEntry = (levelNum: number) => {
+      const usedDays = new Set<string>();
+      const sesiones = Array.from({ length: diasPorSemana }).map((_, sIdx) => {
+        const pool = pools[sIdx % pools.length];
+        const baseDia = diasPreferidos[sIdx] || defaultWeekDays[sIdx % defaultWeekDays.length];
+        const dia = usedDays.has(baseDia) ? `Día ${sIdx + 1}` : baseDia;
+        usedDays.add(dia);
 
-      // Sesión 1: Torso / Empuje
-      const ejerciciosSesion1 = POOL_TORSO_EMPUJE.slice(0, cantidadEjerciciosObjetivo).map((ej) => mapWithCatalog({
-        ...ej,
-        series: n >= 4 ? Math.min(ej.series + 1, 6) : ej.series,
-      }));
+        const ejercicios = pool.slice(0, cantidadEjerciciosObjetivo).map((ej) =>
+          mapWithCatalog({
+            ...ej,
+            series: levelNum >= 4 ? Math.min(ej.series + 1, 6) : ej.series,
+          })
+        );
 
-      // Sesión 2: Pierna / Tracción
-      const ejerciciosSesion2 = POOL_PIERNA_TRACCION.slice(0, cantidadEjerciciosObjetivo).map((ej) => mapWithCatalog({
-        ...ej,
-        series: n >= 4 ? Math.min(ej.series + 1, 6) : ej.series,
-      }));
-
-      // Sesión 3 (si hay 3 o más días): Full Body / Funcional
-      const ejerciciosSesion3 = POOL_FULLBODY_FUNCIONAL.slice(0, cantidadEjerciciosObjetivo).map((ej) => mapWithCatalog({
-        ...ej,
-        series: n >= 4 ? Math.min(ej.series + 1, 6) : ej.series,
-      }));
-
-      const sesiones = [
-        {
-          nombre: `Sesión 1 - Torso / Empuje`,
-          dia: diasPlan[0] || "Lunes",
-          calentamiento: "Movilidad articular escapular y activación dinámica con bandas (10 min)",
-          ejercicios: ejerciciosSesion1,
-          vueltaALaCalma: "Estiramientos estáticos de pectoral, tríceps y deltoides anterior (5 min)",
-        },
-        {
-          nombre: `Sesión 2 - Pierna / Tracción`,
-          dia: diasPlan[1] || "Miércoles",
-          calentamiento: "Movilidad de cadera y tobillo, activación de glúteos con bandas (10 min)",
-          ejercicios: ejerciciosSesion2,
-          vueltaALaCalma: "Descompresión lumbar y estiramiento de isquiosurales (5 min)",
-        },
-      ];
-
-      if (diasPlan.length >= 3 || (input?.disponibilidad?.diasPorSemana && input.disponibilidad.diasPorSemana >= 3)) {
-        sesiones.push({
-          nombre: `Sesión 3 - Full Body / Funcional`,
-          dia: diasPlan[2] || "Viernes",
-          calentamiento: "Activación neuromuscular global, movilidad torácica y dinámicas (10 min)",
-          ejercicios: ejerciciosSesion3,
-          vueltaALaCalma: "Vuelta a la calma, respiración diafragmática y elongación global (5 min)",
-        });
-      }
+        return {
+          nombre: `Sesión ${sIdx + 1} - ${focusNames[sIdx % focusNames.length]}`,
+          dia,
+          calentamiento: "Movilidad articular escapular y activación dinámica controlada (10 min)",
+          ejercicios,
+          vueltaALaCalma: "Vuelta a la calma, respiración diafragmática y elongación (5 min)",
+        };
+      });
 
       return {
-        numeroNivel: n,
-        nombreNivel: `Nivel ${n}: ${getNivelName(n)}`,
-        objetivoEspecifico: `Desarrollo de capacidades físicas y adaptación para fase ${n}`,
+        numeroNivel: levelNum,
+        nombreNivel: `Nivel ${levelNum}: ${getNivelName(levelNum)}`,
+        objetivoEspecifico: `Desarrollo de capacidades físicas y control técnico para Nivel ${levelNum}`,
         duracionSugeridaSemanas: 4,
         criteriosDeProgreso: `Dominio técnico en ejercicios principales con RPE 7-8 durante 3 semanas`,
         criteriosDeRegresion: `Dolor articular o fatiga neuromuscular persistente`,
         sesiones,
       };
-    });
+    };
+
+    let targetLevelsToEmit: number[] = [nivelObjetivo];
+    if (this.behavior === "LESS_THAN_6_LEVELS") targetLevelsToEmit = [];
+    if (this.behavior === "MORE_THAN_6_LEVELS" || this.behavior === "MULTIPLE_LEVELS") {
+      const nextLevel = (nivelObjetivo % 6) + 1;
+      targetLevelsToEmit = [nivelObjetivo, nextLevel];
+    }
+    if (this.behavior === "WRONG_TARGET_LEVEL") {
+      targetLevelsToEmit = [(nivelObjetivo % 6) + 1];
+    }
+
+    const niveles = targetLevelsToEmit.map(buildLevelEntry);
 
 
     // Generar 20 recetas estructuradas con ingredientes, cantidades y macros
@@ -614,19 +615,19 @@ export class MockAIPlanningProvider implements AIPlanningProvider {
       };
     });
 
-    const mockOutput: PlanningAIOutput = {
+    const mockOutput = {
       metadataGeneracion: {
-        versionSchema: "2.0",
+        versionSchema: "2.0" as const,
         timestamp: new Date().toISOString(),
-        resumenEstrategia: `Planificación personalizada orientada a ${input?.objetivos?.principal || "HIPERTROFIA"} con enfoque en nivel ${input?.objetivos?.nivel || "INTERMEDIO"}.`,
-        nivelInicialRecomendado: input?.objetivos?.nivel === "PRINCIPIANTE" ? 1 : input?.objetivos?.nivel === "INTERMEDIO" ? 2 : 3,
-        justificacionNivelInicial: `Recomendado según tiempo entrenando (${input?.objetivos?.tiempoEntrenando || "No declarado"}) y experiencia previa.`,
+        resumenEstrategia: `Planificación personalizada orientada a ${input?.objetivos?.principal || "HIPERTROFIA"} para Nivel ${nivelObjetivo}.`,
+        nivelInicialRecomendado: nivelObjetivo,
+        justificacionNivelInicial: `Nivel objetivo vigente (${nivelObjetivo}) según evaluación y estado del socio.`,
       },
       planEntrenamiento: {
         titulo: `Plan de Entrenamiento Personalizado — ${input?.objetivos?.principal || "HIPERTROFIA"}`,
-        descripcionGeneral: `Programa progresivo de 6 niveles con frecuencia de ${input?.disponibilidad?.diasPorSemana || 3} días por semana.`,
-        splitSugerido: (input?.disponibilidad?.diasPorSemana || 3) >= 4 ? "Torso / Pierna" : "Full Body",
-        frecuenciaSemanal: input?.disponibilidad?.diasPorSemana || 3,
+        descripcionGeneral: `Programa para Nivel ${nivelObjetivo} con frecuencia de ${diasPorSemana} días por semana.`,
+        splitSugerido: diasPorSemana >= 4 ? "Torso / Pierna" : "Full Body",
+        frecuenciaSemanal: diasPorSemana,
         niveles,
       },
       planAlimentacion: {

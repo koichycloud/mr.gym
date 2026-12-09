@@ -296,7 +296,9 @@ export default function ProposalViewerModal({
                   <div className="rounded-xl border border-base-200 bg-base-200/35 p-2.5 min-w-0">
                     <span className="text-[10px] font-bold uppercase text-primary block">
                       {viewerRole === "trainer"
-                        ? "Nivel Inicial Recomendado"
+                        ? header.totalNiveles > 1
+                          ? "Nivel Inicial Recomendado"
+                          : "Nivel Objetivo Vigente"
                         : "Nivel Asignado"}
                     </span>
                     <p className="font-black text-primary mt-0.5 break-words">
@@ -313,7 +315,9 @@ export default function ProposalViewerModal({
                     </span>
                     <p className="font-bold text-base-content mt-0.5 break-words">
                       {viewerRole === "trainer"
-                        ? `${header.totalNiveles} niveles • ${header.totalRecetas} recetas`
+                        ? header.totalNiveles > 1
+                          ? `${header.totalNiveles} niveles • ${header.totalRecetas} recetas`
+                          : `${header.totalSesionesNivelPrincipal} sesiones • ${header.totalRecetas} recetas`
                         : `${header.totalSesionesNivelPrincipal} sesiones • ${header.totalRecetas} recetas`}
                       {header.caloriasObjetivoKcal
                         ? ` • ${header.caloriasObjetivoKcal} kcal`

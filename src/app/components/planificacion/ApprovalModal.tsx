@@ -85,7 +85,7 @@ export default function ApprovalModal({
               Consecuencias de la aprobación:
             </h4>
             <ul className="space-y-1.5 list-disc list-inside text-base-content/80 text-xs">
-              <li>Se materializará un <strong>Plan de Entrenamiento</strong> (6 niveles progresivos).</li>
+              <li>Se materializará un <strong>Plan de Entrenamiento</strong> para el nivel objetivo vigente asignado al socio.</li>
               <li>Se materializará un <strong>Plan de Alimentación</strong> (recetario sugerido).</li>
               <li>Los planes activos anteriores del socio pasarán a estado <strong>ARCHIVADO</strong>.</li>
               <li>La generación IA quedará registrada permanentemente como <strong>APROBADO</strong>.</li>

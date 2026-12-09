@@ -501,26 +501,15 @@ async function runRetry503Suite() {
         },
       });
 
-      // A) Dos 503 en rama training bloque 1 (recupera en su 3.er intento) + bloque 2 y nutrition exitosos en 1.er intento
+      // A) Dos 503 en rama training (recupera en su 3.er intento) + rama nutrition exitosa en 1.er intento
       //    -> debe crear EXACTAMENTE 1 GeneracionIA (GENERADO) y 1 AuditLog (GENERAR_PLAN_IA)
       const parsedValid = JSON.parse(validPlanJson);
-      const validBlock1Json = JSON.stringify({
+      const validTrainingJson = JSON.stringify({
         metadataGeneracion: parsedValid.metadataGeneracion,
-        planEntrenamiento: {
-          ...parsedValid.planEntrenamiento,
-          niveles: parsedValid.planEntrenamiento.niveles.slice(0, 3),
-        },
+        planEntrenamiento: parsedValid.planEntrenamiento,
         evaluacionSeguridad: {
           requiresHumanReview: true,
           banderasAdvertencia: parsedValid.evaluacionSeguridad?.banderasAdvertencia || [],
-          observacionesMedicasDeclaradas: parsedValid.evaluacionSeguridad?.observacionesMedicasDeclaradas || "",
-        },
-      });
-      const validBlock2Json = JSON.stringify({
-        niveles: parsedValid.planEntrenamiento.niveles.slice(3, 6),
-        evaluacionSeguridad: {
-          requiresHumanReview: true,
-          banderasAdvertencia: [],
           observacionesMedicasDeclaradas: parsedValid.evaluacionSeguridad?.observacionesMedicasDeclaradas || "",
         },
       });
@@ -534,7 +523,6 @@ async function runRetry503Suite() {
       });
 
       let trainingCalls = 0;
-      let trainingBlock2Calls = 0;
       let nutritionCalls = 0;
       const recoveringProvider = new GeminiAIPlanningProvider(
         "fake-local-key",
@@ -544,20 +532,12 @@ async function runRetry503Suite() {
           models: {
             async generateContent(params) {
               const schemaProps = (params.config?.responseSchema as any)?.properties;
-              const isBlock1 = Boolean(schemaProps?.planEntrenamiento);
-              const isBlock2 = Boolean(schemaProps?.niveles);
-              if (isBlock1) {
+              const isTraining = Boolean(schemaProps?.planEntrenamiento);
+              if (isTraining) {
                 trainingCalls++;
                 if (trainingCalls <= 2) throw make503Error();
                 return {
-                  text: validBlock1Json,
-                  usageMetadata: { promptTokenCount: 900, candidatesTokenCount: 1500 },
-                };
-              }
-              if (isBlock2) {
-                trainingBlock2Calls++;
-                return {
-                  text: validBlock2Json,
+                  text: validTrainingJson,
                   usageMetadata: { promptTokenCount: 900, candidatesTokenCount: 1500 },
                 };
               }
@@ -580,8 +560,8 @@ async function runRetry503Suite() {
       });
 
       assert(
-        okActionRes.success === true && trainingCalls === 3 && trainingBlock2Calls === 1 && nutritionCalls === 1,
-        `Caso 9a: recuperación tras dos 503 completa en el 3.er intento de training (block1=${trainingCalls}, block2=${trainingBlock2Calls}, nutrition=${nutritionCalls})`
+        okActionRes.success === true && trainingCalls === 3 && nutritionCalls === 1,
+        `Caso 9a: recuperación tras dos 503 completa en el 3.er intento de training (training=${trainingCalls}, nutrition=${nutritionCalls})`
       );
       const gensAfterRecovery = await prisma.generacionIA.findMany({ where: { socioId: testSocioId } });
       assert(
