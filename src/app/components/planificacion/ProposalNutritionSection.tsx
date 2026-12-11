@@ -8,7 +8,6 @@ import {
   Clock,
   Droplet,
   Flame,
-  ShieldAlert,
   Utensils,
 } from "lucide-react";
 import type {
@@ -25,7 +24,6 @@ interface Props {
 
 export default function ProposalNutritionSection({
   nutrition,
-  safety,
   viewerRole,
 }: Props) {
   const [selectedCategory, setSelectedCategory] = useState<string>("TODAS");
@@ -73,31 +71,6 @@ export default function ProposalNutritionSection({
           {nutrition.recetas.length} recetas disponibles
         </span>
       </div>
-
-      {/* Recordatorio inmediato de alergias si aplica */}
-      {(safety?.alergiasDeclaradas ||
-        (safety?.alergiasDetectadasYMitigadas &&
-          safety.alergiasDetectadasYMitigadas.length > 0)) && (
-        <div className="rounded-2xl border border-error/30 bg-error/10 p-3 text-xs flex items-start gap-2.5">
-          <ShieldAlert className="w-4 h-4 text-error shrink-0 mt-0.5" />
-          <div className="min-w-0 space-y-0.5">
-            <strong className="text-error block text-[11px] uppercase">
-              Control de alergias e intolerancias
-            </strong>
-            {safety.alergiasDeclaradas && (
-              <p className="text-base-content/90 break-words">
-                <strong>Declaradas:</strong> {safety.alergiasDeclaradas}
-              </p>
-            )}
-            {safety.alergiasDetectadasYMitigadas.length > 0 && viewerRole === "trainer" && (
-              <p className="text-base-content/85 break-words">
-                <strong>Mitigadas en propuesta:</strong>{" "}
-                {safety.alergiasDetectadasYMitigadas.join(", ")}
-              </p>
-            )}
-          </div>
-        </div>
-      )}
 
       {/* 1. Objetivos nutricionales diarios */}
       {nutrition.objetivosDiarios && (
