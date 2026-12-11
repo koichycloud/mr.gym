@@ -262,13 +262,20 @@ export function ProposalSafetyPanel({
                 : "Evaluación de Seguridad: Sin Banderas Críticas Automáticas"}
             </span>
           </div>
-          <span
-            className={`badge badge-sm font-bold ${
-              safety.requiresHumanReview ? "badge-error text-white" : "badge-success text-white"
-            }`}
-          >
-            HITL Obligatorio
-          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {safety.nivelRiesgo && (
+              <span className="badge badge-sm badge-outline border-error/40 text-error font-bold">
+                Riesgo: {safety.nivelRiesgo}
+              </span>
+            )}
+            <span
+              className={`badge badge-sm font-bold ${
+                safety.requiresHumanReview ? "badge-error text-white" : "badge-success text-white"
+              }`}
+            >
+              HITL Obligatorio
+            </span>
+          </div>
         </div>
         <p className="text-base-content/85 break-words">
           Toda propuesta generada requiere revisión y autorización explícita de un entrenador o administrador autorizado antes de materializarse en un plan activo. No existe aprobación automática.

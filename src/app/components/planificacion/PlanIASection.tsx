@@ -97,8 +97,8 @@ export default function PlanIASection({
   // Estados de modales
   const [selectedGeneracion, setSelectedGeneracion] = useState<any | null>(null);
   const [selectedInitialTab, setSelectedInitialTab] = useState<
-    "entrenamiento" | "alimentacion" | "seguridad"
-  >("entrenamiento");
+    "seguridad" | "entrenamiento" | "alimentacion"
+  >("seguridad");
   const [generacionToApprove, setGeneracionToApprove] = useState<any | null>(null);
   const [generacionToReject, setGeneracionToReject] = useState<any | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
@@ -553,7 +553,7 @@ export default function PlanIASection({
                     <button
                       type="button"
                       onClick={() => {
-                        setSelectedInitialTab("entrenamiento");
+                        setSelectedInitialTab("seguridad");
                         setSelectedGeneracion(gen);
                       }}
                       className="btn btn-primary btn-outline btn-xs min-h-[40px] w-full gap-1.5 font-bold"
@@ -611,7 +611,7 @@ export default function PlanIASection({
                             <button
                               type="button"
                               onClick={() => {
-                                setSelectedInitialTab("entrenamiento");
+                                setSelectedInitialTab("seguridad");
                                 setSelectedGeneracion(gen);
                               }}
                               className="btn btn-primary btn-outline btn-xs gap-1 font-bold"

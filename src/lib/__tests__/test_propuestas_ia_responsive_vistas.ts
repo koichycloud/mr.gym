@@ -332,7 +332,31 @@ async function runTests() {
       canManage: true, // aunque alguien pase canManage=true erróneamente, userRole="SOCIO" domina
       userRole: "SOCIO",
       socioInfo,
+      initialTab: "entrenamiento",
     })
+  );
+
+  const socioDefaultHtml = renderToStaticMarkup(
+    React.createElement(ProposalViewerModal, {
+      generacion: {
+        ...baseGeneracion,
+        estado: "APROBADO",
+        activo: true,
+        nivelActual: 2,
+      },
+      onClose: () => {},
+      canManage: true,
+      userRole: "SOCIO",
+      socioInfo,
+    })
+  );
+  assert(
+    socioDefaultHtml.includes('data-testid="safety-panel-socio"') &&
+      socioDefaultHtml.indexOf('data-testid="tab-proposal-seguridad"') <
+        socioDefaultHtml.indexOf('data-testid="tab-proposal-entrenamiento"') &&
+      socioDefaultHtml.indexOf('data-testid="tab-proposal-entrenamiento"') <
+        socioDefaultHtml.indexOf('data-testid="tab-proposal-alimentacion"'),
+    "En vista de socio al abrir sin initialTab predomina Seguridad en orden Seguridad -> Entrenamiento -> Alimentación"
   );
 
   const forbiddenSocioPatterns = [
@@ -382,7 +406,8 @@ async function runTests() {
     "Vista entrenador conserva los 6 niveles, nivelInicialRecomendado=2 abierto por defecto, 4 recetas y seguridad completa"
   );
 
-  const trainerHtml = renderToStaticMarkup(
+  // Pestaña inicial por defecto: Seguridad (orden Seguridad -> Entrenamiento -> Alimentación)
+  const trainerDefaultHtml = renderToStaticMarkup(
     React.createElement(ProposalViewerModal, {
       generacion: baseGeneracion,
       onClose: () => {},
@@ -395,20 +420,81 @@ async function runTests() {
       socioInfo,
     })
   );
+  const segTabPos = trainerDefaultHtml.indexOf('data-testid="tab-proposal-seguridad"');
+  const entTabPos = trainerDefaultHtml.indexOf('data-testid="tab-proposal-entrenamiento"');
+  const aliTabPos = trainerDefaultHtml.indexOf('data-testid="tab-proposal-alimentacion"');
+  assert(
+    segTabPos !== -1 && entTabPos > segTabPos && aliTabPos > entTabPos,
+    "Orden de pestañas exacto: Seguridad -> Entrenamiento -> Alimentación"
+  );
+  assert(
+    trainerDefaultHtml.includes('aria-selected="true" data-testid="tab-proposal-seguridad"') &&
+      trainerDefaultHtml.includes('aria-selected="false" data-testid="tab-proposal-entrenamiento"') &&
+      trainerDefaultHtml.includes('aria-selected="false" data-testid="tab-proposal-alimentacion"') &&
+      trainerDefaultHtml.includes('data-testid="safety-panel-trainer"'),
+    "La pestaña Seguridad aparece seleccionada por defecto al abrir una propuesta"
+  );
+  assert(
+    trainerDefaultHtml.includes('data-testid="header-requires-review-badge"') &&
+      trainerDefaultHtml.includes("Revisión Requerida") &&
+      trainerDefaultHtml.includes('data-testid="seguridad-alert-counter"') &&
+      trainerDefaultHtml.includes(">2<"),
+    "Encabezado conserva distintivo compacto Revisión Requerida y contador de alertas (2) asociado a Seguridad"
+  );
+  assert(
+    trainerDefaultHtml.includes("Evaluación de Seguridad: Revisión Humana Requerida") &&
+      trainerDefaultHtml.includes("HITL Obligatorio") &&
+      trainerDefaultHtml.includes("Riesgo: MODERADO") &&
+      trainerDefaultHtml.includes("Protusión lumbar L5-S1") &&
+      trainerDefaultHtml.includes("Lactosa y maní") &&
+      trainerDefaultHtml.includes("Lactosa sustituida por bebidas vegetales") &&
+      trainerDefaultHtml.includes("Peso muerto convencional pesado"),
+    "Pestaña Seguridad conserva todas las advertencias, lesiones, alergias, mitigaciones, nivelRiesgo y HITL"
+  );
+  assert(
+    !trainerDefaultHtml.includes('data-testid="training-section-trainer"') &&
+      !trainerDefaultHtml.includes('data-testid="nutrition-section-trainer"'),
+    "Al abrir en Seguridad no se expanden las secciones de Entrenamiento ni Alimentación"
+  );
+
+  // Pestaña Entrenamiento: inicia directo con Objetivo/Frecuencia/Nivel/Resumen/Sesiones sin paneles repetidos de seguridad
+  const trainerHtml = renderToStaticMarkup(
+    React.createElement(ProposalViewerModal, {
+      generacion: baseGeneracion,
+      onClose: () => {},
+      onApprove: () => {},
+      onReject: () => {},
+      onArchive: () => {},
+      canManage: true,
+      userRole: "ENTRENADOR",
+      permissions: ["PLANES_PERSONALIZADOS_GESTIONAR"],
+      socioInfo,
+      initialTab: "entrenamiento",
+    })
+  );
   assert(
     trainerHtml.includes("Lucía Mendoza") &&
       trainerHtml.includes("000901") &&
+      trainerHtml.includes("Objetivo") &&
+      trainerHtml.includes("Frecuencia Semanal") &&
       trainerHtml.includes("Nivel inicial recomendado: Nivel 2") &&
       trainerHtml.includes("Planificación de progresión") &&
       trainerHtml.includes("Evaluación para progresión") &&
-      trainerHtml.includes("Protusión lumbar L5-S1") &&
-      trainerHtml.includes("Lactosa y maní") &&
       trainerHtml.includes("Sentadilla Goblet Controlada N2-S1") &&
       trainerHtml.includes("Tempo: 3-1-1-0") &&
       trainerHtml.includes("RPE") &&
       trainerHtml.includes("Aprobar Propuesta") &&
       trainerHtml.includes("Rechazar"),
-    "Render SSR de entrenador contiene encabezado compacto, 6 niveles cerrados salvo el recomendado, tempo/RPE y seguridad visible"
+    "Pestaña Entrenamiento inicia directamente con objetivo, frecuencia, nivel, resumen, sesiones, tempo/RPE y acciones HITL"
+  );
+  assert(
+    trainerHtml.includes('data-testid="header-requires-review-badge"') &&
+      !trainerHtml.includes('data-testid="safety-alert-banner-trainer"') &&
+      !trainerHtml.includes('data-testid="safety-panel-trainer"') &&
+      !trainerHtml.includes("Protusión lumbar L5-S1") &&
+      !trainerHtml.includes("Lactosa y maní") &&
+      !trainerHtml.includes("Banderas de Advertencia"),
+    "Pestaña Entrenamiento NO duplica paneles de lesiones, alergias, banderas ni Safety Evaluator"
   );
   assert(
     !trainerHtml.includes("Sentadilla Goblet Controlada N4-S1"),
@@ -421,6 +507,7 @@ async function runTests() {
     "Vista entrenador tampoco utiliza terminología de videojuego"
   );
 
+  // Pestaña Alimentación: inicia directo con Objetivos diarios, lineamientos, hidratación y recetas sin paneles repetidos de seguridad
   const trainerNutritionHtml = renderToStaticMarkup(
     React.createElement(ProposalViewerModal, {
       generacion: baseGeneracion,
@@ -432,11 +519,23 @@ async function runTests() {
     })
   );
   assert(
-    trainerNutritionHtml.includes("2150 kcal") &&
+    trainerNutritionHtml.includes("Objetivos Nutricionales Diarios") &&
+      trainerNutritionHtml.includes("Lineamientos Generales") &&
+      trainerNutritionHtml.includes("Hidratación Recomendada") &&
+      trainerNutritionHtml.includes("2150 kcal") &&
       trainerNutritionHtml.includes("Bowl Energético de Avena") &&
       trainerNutritionHtml.includes("Ver ingredientes y preparación") &&
       !trainerNutritionHtml.includes("Bebida vegetal de almendras sin azúcar"),
-    "Vista nutrición muestra macros diarios, nombre/categoría de recetas e ingredientes ocultos hasta desplegar"
+    "Vista nutrición inicia directo con macros diarios, lineamientos, hidratación y recetas colapsables"
+  );
+  assert(
+    !trainerNutritionHtml.includes("Control de alergias e intolerancias") &&
+      !trainerNutritionHtml.includes('data-testid="safety-alert-banner-trainer"') &&
+      !trainerNutritionHtml.includes('data-testid="safety-panel-trainer"') &&
+      !trainerNutritionHtml.includes("Protusión lumbar L5-S1") &&
+      !trainerNutritionHtml.includes("Banderas de Advertencia") &&
+      !trainerNutritionHtml.includes("Frecuencia Semanal"),
+    "Pestaña Alimentación NO duplica paneles de alergias/seguridad ni tarjetas de entrenamiento en móvil/escritorio"
   );
 
   const trainerObservabilityHtml = renderToStaticMarkup(
@@ -445,15 +544,16 @@ async function runTests() {
       onClose: () => {},
       canManage: false,
       viewerRole: "trainer",
+      initialTab: "entrenamiento",
       socioInfo,
     })
   );
   assert(
     trainerObservabilityHtml.includes("Planificación de progresión") &&
       !trainerObservabilityHtml.includes("Aprobar Propuesta"),
-    "Auditoría solo lectura (/admin/ia) muestra 6 niveles al personal autorizado sin botones de mutación"
+    "Auditoría solo lectura (/admin/ia) muestra entrenamiento al personal autorizado sin botones de mutación"
   );
-  ok("2. Vista entrenador, nutrición colapsable, seguridad inmediata y auditoría validados");
+  ok("2. Seguridad por defecto, orden de pestañas, eliminación de duplicados y vistas validadas");
 
   // --------------------------------------------------------------------------
   // GRUPO 3: CONTRATO RESPONSIVE E INTEGRIDAD DE CÓDIGO
@@ -479,13 +579,15 @@ async function runTests() {
     trainingSrc.includes("md:hidden") &&
       trainingSrc.includes("hidden md:block") &&
       !trainingSrc.includes("table className") &&
+      modalSrc.includes("grid-cols-3") &&
+      modalSrc.includes("min-h-[44px]") &&
       modalSrc.includes("overflow-x-hidden") &&
       modalSrc.includes("flex-1 min-h-0 overflow-y-auto") &&
       rutinasSrc.includes("ProposalTrainingSection") &&
       recetasSrc.includes("ProposalNutritionSection"),
-    "Componentes adaptan ejercicios en tarjetas móviles sin tablas rígidas, evitan alturas fijas cortadas y reutilizan visor unificado"
+    "Componentes adaptan ejercicios en tarjetas móviles sin tablas rígidas, conservan pestañas 3x44px en móvil/escritorio y reutilizan visor unificado"
   );
-  ok("3. Contrato responsive y reutilización sin vistas duplicadas verificado");
+  ok("3. Contrato responsive y navegación móvil/escritorio sin vistas duplicadas verificado");
 
   // --------------------------------------------------------------------------
   // GRUPO 4: CONTROL DE ACCESO SERVER-SIDE E INTEGRIDAD DE DATOS EN BD LOCAL
@@ -641,6 +743,7 @@ async function runTests() {
         userRole: "ENTRENADOR",
         permissions: ["PLANES_PERSONALIZADOS_GESTIONAR"],
         socioInfo,
+        initialTab: "entrenamiento",
       })
     );
     assert(

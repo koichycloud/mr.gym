@@ -22,7 +22,7 @@ import {
 } from "@/lib/proposal-presenter";
 import ProposalTrainingSection from "./ProposalTrainingSection";
 import ProposalNutritionSection from "./ProposalNutritionSection";
-import { ProposalSafetyPanel, SafetyAlertBanner } from "./ProposalSafetySection";
+import { ProposalSafetyPanel } from "./ProposalSafetySection";
 
 interface Props {
   generacion: any;
@@ -39,6 +39,14 @@ interface Props {
   initialTab?: "entrenamiento" | "alimentacion" | "seguridad";
 }
 
+function resolveModalInitialTab(
+  initialTab?: "entrenamiento" | "alimentacion" | "seguridad"
+): "seguridad" | "entrenamiento" | "alimentacion" {
+  if (initialTab === "entrenamiento") return "entrenamiento";
+  if (initialTab === "alimentacion") return "alimentacion";
+  return "seguridad";
+}
+
 export default function ProposalViewerModal({
   generacion,
   onClose,
@@ -51,25 +59,15 @@ export default function ProposalViewerModal({
   permissions = null,
   isAdmin = false,
   socioInfo = null,
-  initialTab = "entrenamiento",
+  initialTab = "seguridad",
 }: Props) {
-  const [activeTab, setActiveTab] = useState<"entrenamiento" | "alimentacion" | "seguridad">(
-    initialTab === "alimentacion"
-      ? "alimentacion"
-      : initialTab === "seguridad"
-      ? "seguridad"
-      : "entrenamiento"
+  const [activeTab, setActiveTab] = useState<"seguridad" | "entrenamiento" | "alimentacion">(
+    resolveModalInitialTab(initialTab)
   );
   const [strategyExpanded, setStrategyExpanded] = useState(false);
 
   useEffect(() => {
-    setActiveTab(
-      initialTab === "alimentacion"
-        ? "alimentacion"
-        : initialTab === "seguridad"
-        ? "seguridad"
-        : "entrenamiento"
-    );
+    setActiveTab(resolveModalInitialTab(initialTab));
   }, [generacion?.id, initialTab]);
 
   useEffect(() => {
@@ -111,6 +109,16 @@ export default function ProposalViewerModal({
 
   const strategyText = header.resumenEstrategia || "";
   const isLongStrategy = strategyText.length > 140;
+  const securityAlertCount =
+    safety.banderasAdvertencia.length > 0
+      ? safety.banderasAdvertencia.length
+      : safety.hasCriticalWarnings
+      ? [
+          safety.lesionesDeclaradas,
+          safety.alergiasDeclaradas,
+          safety.ejerciciosEvitados,
+        ].filter(Boolean).length || 1
+      : 0;
 
   return (
     <div
@@ -144,7 +152,10 @@ export default function ProposalViewerModal({
                   {header.estadoLabel}
                 </span>
                 {viewerRole === "trainer" && safety.requiresHumanReview && (
-                  <span className="badge badge-error badge-xs sm:badge-sm text-white font-bold gap-1">
+                  <span
+                    data-testid="header-requires-review-badge"
+                    className="badge badge-error badge-xs sm:badge-sm text-white font-bold gap-1"
+                  >
                     <ShieldAlert className="w-3 h-3" /> Revisión Requerida
                   </span>
                 )}
@@ -177,13 +188,45 @@ export default function ProposalViewerModal({
           </button>
         </div>
 
-        {/* Navegación simple entre Entrenamiento, Alimentación y Seguridad */}
+        {/* Navegación simple en orden fijo: Seguridad, Entrenamiento, Alimentación */}
         {!socioPendingNotice && (
           <div
             role="tablist"
             aria-label="Secciones de la propuesta"
             className="shrink-0 grid grid-cols-3 border-b border-base-200 bg-base-100 px-2 sm:px-4"
           >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "seguridad"}
+              data-testid="tab-proposal-seguridad"
+              onClick={() => setActiveTab("seguridad")}
+              className={`min-h-[44px] px-1.5 sm:px-3 py-2 flex items-center justify-center gap-1.5 border-b-2 font-bold text-[11px] sm:text-xs transition-colors min-w-0 ${
+                activeTab === "seguridad"
+                  ? safety.hasCriticalWarnings
+                    ? "border-error text-error bg-error/5"
+                    : "border-info text-info bg-info/5"
+                  : "border-transparent text-base-content/65 hover:text-base-content"
+              }`}
+            >
+              {safety.hasCriticalWarnings ? (
+                <ShieldAlert className="w-3.5 h-3.5 shrink-0 text-error" />
+              ) : (
+                <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span className="truncate">Seguridad</span>
+              {securityAlertCount > 0 && (
+                <span
+                  data-testid="seguridad-alert-counter"
+                  className={`badge badge-xs font-bold px-1.5 shrink-0 ${
+                    viewerRole === "trainer" ? "badge-error text-white" : "badge-warning"
+                  }`}
+                >
+                  {securityAlertCount}
+                </span>
+              )}
+            </button>
+
             <button
               type="button"
               role="tab"
@@ -215,37 +258,10 @@ export default function ProposalViewerModal({
               <Apple className="w-3.5 h-3.5 shrink-0" />
               <span className="truncate">Alimentación</span>
             </button>
-
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === "seguridad"}
-              data-testid="tab-proposal-seguridad"
-              onClick={() => setActiveTab("seguridad")}
-              className={`min-h-[44px] px-1.5 sm:px-3 py-2 flex items-center justify-center gap-1.5 border-b-2 font-bold text-[11px] sm:text-xs transition-colors min-w-0 ${
-                activeTab === "seguridad"
-                  ? safety.hasCriticalWarnings
-                    ? "border-error text-error bg-error/5"
-                    : "border-info text-info bg-info/5"
-                  : "border-transparent text-base-content/65 hover:text-base-content"
-              }`}
-            >
-              {safety.hasCriticalWarnings ? (
-                <ShieldAlert className="w-3.5 h-3.5 shrink-0 text-error" />
-              ) : (
-                <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-              )}
-              <span className="truncate">Seguridad</span>
-              {safety.banderasAdvertencia.length > 0 && viewerRole === "trainer" && (
-                <span className="badge badge-error badge-xs text-white font-bold px-1">
-                  {safety.banderasAdvertencia.length}
-                </span>
-              )}
-            </button>
           </div>
         )}
 
-        {/* Área scrolleable natural (contiene resumen, seguridad inmediata y sección activa) */}
+        {/* Área scrolleable natural (cada pestaña muestra directamente su contenido específico sin repetir seguridad) */}
         <div
           data-testid="proposal-scroll-body"
           className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-3.5 sm:p-5 space-y-4"
@@ -270,105 +286,93 @@ export default function ProposalViewerModal({
             </div>
           ) : (
             <>
-              {/* Resumen compacto */}
-              <div className="space-y-2.5">
-                <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 text-xs">
-                  <div className="rounded-xl border border-base-200 bg-base-200/35 p-2.5 min-w-0">
-                    <span className="text-[10px] font-bold uppercase text-primary flex items-center gap-1">
-                      <Target className="w-3 h-3 shrink-0" /> Objetivo
-                    </span>
-                    <p className="font-bold text-base-content mt-0.5 break-words">
-                      {header.objetivoPrincipal}
-                    </p>
-                  </div>
+              {activeTab === "seguridad" && (
+                <ProposalSafetyPanel safety={safety} viewerRole={viewerRole} />
+              )}
 
-                  <div className="rounded-xl border border-base-200 bg-base-200/35 p-2.5 min-w-0">
-                    <span className="text-[10px] font-bold uppercase text-primary block">
-                      Frecuencia Semanal
-                    </span>
-                    <p className="font-bold text-base-content mt-0.5 break-words">
-                      {header.frecuenciaSemanal
-                        ? `${header.frecuenciaSemanal} días / semana`
-                        : "Según planificación"}
-                    </p>
-                  </div>
+              {activeTab === "entrenamiento" && (
+                <div className="space-y-4 min-w-0">
+                  {/* Resumen directo de Entrenamiento: Objetivo, Frecuencia, Nivel y Programa */}
+                  <div className="space-y-2.5">
+                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 text-xs">
+                      <div className="rounded-xl border border-base-200 bg-base-200/35 p-2.5 min-w-0">
+                        <span className="text-[10px] font-bold uppercase text-primary flex items-center gap-1">
+                          <Target className="w-3 h-3 shrink-0" /> Objetivo
+                        </span>
+                        <p className="font-bold text-base-content mt-0.5 break-words">
+                          {header.objetivoPrincipal}
+                        </p>
+                      </div>
 
-                  <div className="rounded-xl border border-base-200 bg-base-200/35 p-2.5 min-w-0">
-                    <span className="text-[10px] font-bold uppercase text-primary block">
-                      {viewerRole === "trainer"
-                        ? header.totalNiveles > 1
-                          ? "Nivel Inicial Recomendado"
-                          : "Nivel Objetivo Vigente"
-                        : "Nivel Asignado"}
-                    </span>
-                    <p className="font-black text-primary mt-0.5 break-words">
-                      Nivel{" "}
-                      {viewerRole === "trainer"
-                        ? header.nivelInicialRecomendado
-                        : header.nivelAsignadoSocio}
-                    </p>
-                  </div>
+                      <div className="rounded-xl border border-base-200 bg-base-200/35 p-2.5 min-w-0">
+                        <span className="text-[10px] font-bold uppercase text-primary block">
+                          Frecuencia Semanal
+                        </span>
+                        <p className="font-bold text-base-content mt-0.5 break-words">
+                          {header.frecuenciaSemanal
+                            ? `${header.frecuenciaSemanal} días / semana`
+                            : "Según planificación"}
+                        </p>
+                      </div>
 
-                  <div className="rounded-xl border border-base-200 bg-base-200/35 p-2.5 min-w-0">
-                    <span className="text-[10px] font-bold uppercase text-success block">
-                      Resumen del Plan
-                    </span>
-                    <p className="font-bold text-base-content mt-0.5 break-words">
-                      {viewerRole === "trainer"
-                        ? header.totalNiveles > 1
-                          ? `${header.totalNiveles} niveles • ${header.totalRecetas} recetas`
-                          : `${header.totalSesionesNivelPrincipal} sesiones • ${header.totalRecetas} recetas`
-                        : `${header.totalSesionesNivelPrincipal} sesiones • ${header.totalRecetas} recetas`}
-                      {header.caloriasObjetivoKcal
-                        ? ` • ${header.caloriasObjetivoKcal} kcal`
-                        : ""}
-                    </p>
-                  </div>
-                </div>
+                      <div className="rounded-xl border border-base-200 bg-base-200/35 p-2.5 min-w-0">
+                        <span className="text-[10px] font-bold uppercase text-primary block">
+                          {viewerRole === "trainer"
+                            ? header.totalNiveles > 1
+                              ? "Nivel Inicial Recomendado"
+                              : "Nivel Objetivo Vigente"
+                            : "Nivel Asignado"}
+                        </span>
+                        <p className="font-black text-primary mt-0.5 break-words">
+                          Nivel{" "}
+                          {viewerRole === "trainer"
+                            ? header.nivelInicialRecomendado
+                            : header.nivelAsignadoSocio}
+                        </p>
+                      </div>
 
-                {strategyText && (
-                  <div className="rounded-xl border border-base-200 bg-base-100 px-3 py-2 text-xs text-base-content/80">
-                    <p className={!strategyExpanded && isLongStrategy ? "line-clamp-2 break-words" : "break-words"}>
-                      <strong className="text-base-content">Enfoque: </strong>
-                      {strategyText}
-                    </p>
-                    {isLongStrategy && (
-                      <button
-                        type="button"
-                        onClick={() => setStrategyExpanded((v) => !v)}
-                        className="text-[11px] font-bold text-primary mt-1 min-h-[32px]"
-                      >
-                        {strategyExpanded ? "Ver menos" : "Leer enfoque completo"}
-                      </button>
+                      <div className="rounded-xl border border-base-200 bg-base-200/35 p-2.5 min-w-0">
+                        <span className="text-[10px] font-bold uppercase text-success block">
+                          Resumen del Plan
+                        </span>
+                        <p className="font-bold text-base-content mt-0.5 break-words">
+                          {viewerRole === "trainer"
+                            ? header.totalNiveles > 1
+                              ? `${header.totalNiveles} niveles • ${header.totalRecetas} recetas`
+                              : `${header.totalSesionesNivelPrincipal} sesiones • ${header.totalRecetas} recetas`
+                            : `${header.totalSesionesNivelPrincipal} sesiones • ${header.totalRecetas} recetas`}
+                          {header.caloriasObjetivoKcal
+                            ? ` • ${header.caloriasObjetivoKcal} kcal`
+                            : ""}
+                        </p>
+                      </div>
+                    </div>
+
+                    {strategyText && (
+                      <div className="rounded-xl border border-base-200 bg-base-100 px-3 py-2 text-xs text-base-content/80">
+                        <p className={!strategyExpanded && isLongStrategy ? "line-clamp-2 break-words" : "break-words"}>
+                          <strong className="text-base-content">Enfoque: </strong>
+                          {strategyText}
+                        </p>
+                        {isLongStrategy && (
+                          <button
+                            type="button"
+                            onClick={() => setStrategyExpanded((v) => !v)}
+                            className="text-[11px] font-bold text-primary mt-1 min-h-[32px]"
+                          >
+                            {strategyExpanded ? "Ver menos" : "Leer enfoque completo"}
+                          </button>
+                        )}
+                      </div>
                     )}
                   </div>
-                )}
-              </div>
 
-              {/* Advertencias de seguridad críticas siempre visibles inmediatamente */}
-              <SafetyAlertBanner
-                safety={safety}
-                viewerRole={viewerRole}
-                onOpenSafetyTab={
-                  activeTab !== "seguridad" ? () => setActiveTab("seguridad") : undefined
-                }
-              />
-
-              {/* Contenido de la sección activa */}
-              {activeTab === "entrenamiento" && (
-                <ProposalTrainingSection viewerRole={viewerRole} training={training} />
+                  <ProposalTrainingSection viewerRole={viewerRole} training={training} />
+                </div>
               )}
 
               {activeTab === "alimentacion" && (
-                <ProposalNutritionSection
-                  nutrition={nutrition}
-                  safety={safety}
-                  viewerRole={viewerRole}
-                />
-              )}
-
-              {activeTab === "seguridad" && (
-                <ProposalSafetyPanel safety={safety} viewerRole={viewerRole} />
+                <ProposalNutritionSection nutrition={nutrition} viewerRole={viewerRole} />
               )}
             </>
           )}
