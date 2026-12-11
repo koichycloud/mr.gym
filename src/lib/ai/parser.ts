@@ -11,7 +11,16 @@ import {
 } from "../validations";
 import { calcularRangoEjerciciosPorDuracion } from "./volume-rules";
 import { CatalogExerciseItem, normalizeExerciseName } from "./catalog-helper";
-import { resolveTargetLevelFromInput } from "./target-level";
+import { resolveTargetMethodologyFromInput } from "./target-level";
+import {
+  areExercisesCompatibleAntagonists,
+  areExercisesSameMuscleOrRegion,
+  containsUnfoundedAbsoluteLoad,
+  NivelOficialTipo,
+  SistemaEntrenamientoTipo,
+  THREE_LEVEL_DEFINITIONS,
+  validatePyramidProgression,
+} from "../training-methodology";
 import { z } from "zod";
 
 export interface ParseResult {
@@ -43,7 +52,8 @@ export interface IntegralValidationResult {
   error?: string;
 }
 
-const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * Limpia y extrae un bloque JSON de una respuesta de texto generada por IA.
@@ -79,7 +89,13 @@ function parseJsonWithZodSchema<T>(
   rawText: string,
   schema: z.ZodType<T>,
   contextLabel: string
-): { success: boolean; data?: T; rawJson?: any; error?: string; validationDetails?: any } {
+): {
+  success: boolean;
+  data?: T;
+  rawJson?: any;
+  error?: string;
+  validationDetails?: any;
+} {
   let cleanedJsonString: string;
   let parsedObject: any;
 
@@ -132,7 +148,11 @@ export function parseAndValidateAIOutput(rawText: string): ParseResult {
  * Parsea y valida exclusivamente la respuesta de Entrenamiento (exactamente 1 nivel objetivo vigente).
  */
 export function parseAndValidateTrainingAIOutput(rawText: string): TrainingParseResult {
-  return parseJsonWithZodSchema(rawText, trainingAIOutputSchema, "entrenamiento (nivel vigente)");
+  return parseJsonWithZodSchema(
+    rawText,
+    trainingAIOutputSchema,
+    "entrenamiento (nivel vigente)"
+  );
 }
 
 /**
@@ -145,11 +165,23 @@ export function parseAndValidateNutritionAIOutput(rawText: string): NutritionPar
 function validateTrainingStructureAgainstTarget(params: {
   planEntrenamiento: PlanEntrenamientoJSON;
   metadataNivel: number;
+  metadataNivelTipo?: NivelOficialTipo;
   input: PlanningAIInput;
   nivelObjetivoGeneracion: number;
+  nivelTipoObjetivo?: NivelOficialTipo;
   catalog?: CatalogExerciseItem[];
 }): IntegralValidationResult {
-  const { planEntrenamiento, metadataNivel, input, nivelObjetivoGeneracion, catalog } = params;
+  const {
+    planEntrenamiento,
+    metadataNivel,
+    metadataNivelTipo,
+    input,
+    nivelObjetivoGeneracion,
+    catalog,
+  } = params;
+
+  const targetMeta = resolveTargetMethodologyFromInput(input);
+  const expectedTipo = params.nivelTipoObjetivo || targetMeta.nivelTipoObjetivo;
 
   if (!Array.isArray(planEntrenamiento.niveles) || planEntrenamiento.niveles.length !== 1) {
     return {
@@ -166,10 +198,88 @@ function validateTrainingStructureAgainstTarget(params: {
     };
   }
 
+  if (nivel.nivelTipo !== expectedTipo) {
+    return {
+      valid: false,
+      error: `El nivelTipo generado (${nivel.nivelTipo}) no coincide con el nivel oficial objetivo (${expectedTipo}).`,
+    };
+  }
+
   if (metadataNivel !== nivelObjetivoGeneracion) {
     return {
       valid: false,
       error: `metadataGeneracion.nivelInicialRecomendado (${metadataNivel}) no coincide con nivelObjetivoGeneracion (${nivelObjetivoGeneracion}).`,
+    };
+  }
+
+  if (metadataNivelTipo && metadataNivelTipo !== expectedTipo) {
+    return {
+      valid: false,
+      error: `metadataGeneracion.nivelTipoObjetivo (${metadataNivelTipo}) no coincide con ${expectedTipo}.`,
+    };
+  }
+
+  // Validar etapa correspondiente (trimestre para INICIAL/INTERMEDIO, bloque para AVANZADO)
+  if (expectedTipo === "INICIAL" || expectedTipo === "INTERMEDIO") {
+    if (!nivel.trimestre || ![1, 2, 3, 4].includes(nivel.trimestre)) {
+      return {
+        valid: false,
+        error: `El nivel ${expectedTipo} debe especificar trimestre válido (1 a 4).`,
+      };
+    }
+    if (
+      input.objetivos?.trimestreObjetivo &&
+      nivel.trimestre !== input.objetivos.trimestreObjetivo
+    ) {
+      return {
+        valid: false,
+        error: `El trimestre generado (${nivel.trimestre}) no coincide con el trimestre objetivo asignado (${input.objetivos.trimestreObjetivo}).`,
+      };
+    }
+  } else if (expectedTipo === "AVANZADO") {
+    if (!nivel.bloqueEspecializacion) {
+      return {
+        valid: false,
+        error: "El nivel AVANZADO requiere bloqueEspecializacion válido.",
+      };
+    }
+    if (
+      input.objetivos?.bloqueEspecializacion &&
+      nivel.bloqueEspecializacion !== input.objetivos.bloqueEspecializacion
+    ) {
+      return {
+        valid: false,
+        error: `El bloque de especialización generado (${nivel.bloqueEspecializacion}) no coincide con el bloque objetivo (${input.objetivos.bloqueEspecializacion}).`,
+      };
+    }
+  }
+
+  // Verificar que los sistemas declarados pertenezcan al nivel oficial
+  const levelDef = THREE_LEVEL_DEFINITIONS[expectedTipo];
+  const allowedSystems = new Set<string>(
+    nivel.metodologiaAdaptadaPorSeguridad
+      ? [...levelDef.sistemasPermitidos, ...levelDef.sistemasConservadoresRespaldo]
+      : [...levelDef.sistemasPermitidos]
+  );
+
+  for (const sys of nivel.sistemasAplicados) {
+    if (!allowedSystems.has(sys)) {
+      return {
+        valid: false,
+        error: `Sistema de entrenamiento incompatible con ${expectedTipo}: ${sys}.`,
+      };
+    }
+  }
+
+  // Regla de trimestre para GVT en INTERMEDIO (no en Q1/Q2)
+  if (
+    expectedTipo === "INTERMEDIO" &&
+    (nivel.trimestre === 1 || nivel.trimestre === 2) &&
+    nivel.sistemasAplicados.includes("GVT_10X10")
+  ) {
+    return {
+      valid: false,
+      error: `El sistema GVT_10X10 corresponde a bloques de especialización de volumen (Trimestre 3-4), no al Trimestre ${nivel.trimestre}.`,
     };
   }
 
@@ -188,7 +298,6 @@ function validateTrainingStructureAgainstTarget(params: {
     };
   }
 
-  // Verificar sesiones duplicadas
   const seenSessionNames = new Set<string>();
   const seenSessionDays = new Set<string>();
   const duracionMinutos = input.disponibilidad?.duracionMinutosPorSesion || 60;
@@ -201,12 +310,16 @@ function validateTrainingStructureAgainstTarget(params: {
     }
   }
 
+  let totalGvtExercisesInPlan = 0;
+  const detectedSystemsInSessions = new Set<SistemaEntrenamientoTipo>();
+  let totalPyramidsValidated = 0;
+
   for (const sesion of nivel.sesiones) {
     const normNombre = sesion.nombre.trim().toLowerCase();
     if (seenSessionNames.has(normNombre)) {
       return {
         valid: false,
-        error: `Sesión duplicada detectada en Nivel ${nivel.numeroNivel}: "${sesion.nombre}".`,
+        error: `Sesión duplicada detectada en ${expectedTipo}: "${sesion.nombre}".`,
       };
     }
     seenSessionNames.add(normNombre);
@@ -216,7 +329,7 @@ function validateTrainingStructureAgainstTarget(params: {
       if (seenSessionDays.has(diaNorm)) {
         return {
           valid: false,
-          error: `Día de sesión duplicado detectado en Nivel ${nivel.numeroNivel}: "${sesion.dia}".`,
+          error: `Día de sesión duplicado detectado en ${expectedTipo}: "${sesion.dia}".`,
         };
       }
       seenSessionDays.add(diaNorm);
@@ -231,6 +344,12 @@ function validateTrainingStructureAgainstTarget(params: {
     }
 
     const seenExKeys = new Set<string>();
+    const sessionById = new Map<string, (typeof sesion.ejercicios)[number]>();
+    const sessionByNormName = new Map<string, (typeof sesion.ejercicios)[number]>();
+
+    let gvtExercisesInSession = 0;
+    const sessionAdvancedSystems = new Set<string>();
+
     for (const ej of sesion.ejercicios) {
       const hasTempo = typeof ej.tempo === "string" && ej.tempo.trim().length > 0;
       const hasRpe = typeof ej.rpe === "number" && Number.isFinite(ej.rpe) && ej.rpe >= 1 && ej.rpe <= 10;
@@ -253,6 +372,9 @@ function validateTrainingStructureAgainstTarget(params: {
       if (ej.ejercicioId) seenExKeys.add(ej.ejercicioId);
       seenExKeys.add(exKey);
 
+      if (ej.ejercicioId) sessionById.set(ej.ejercicioId, ej);
+      sessionByNormName.set(nameKey, ej);
+
       if (catalog && catalog.length > 0) {
         if (!ej.ejercicioId || !UUID_REGEX.test(ej.ejercicioId)) {
           return {
@@ -274,21 +396,264 @@ function validateTrainingStructureAgainstTarget(params: {
           };
         }
         const catNorm = normalizeExerciseName(catItem.nombre);
-        const ejNorm = normalizeExerciseName(ej.nombre);
-        if (catNorm !== ejNorm && !ejNorm.includes(catNorm) && !catNorm.includes(ejNorm)) {
+        if (catNorm !== nameKey && !nameKey.includes(catNorm) && !catNorm.includes(nameKey)) {
           return {
             valid: false,
             error: `Discrepancia de catálogo en "${sesion.nombre}": UUID ${ej.ejercicioId} corresponde a "${catItem.nombre}", no a "${ej.nombre}".`,
           };
         }
       }
+
+      // Validación metodológica por ejercicio
+      if (ej.sistemaEntrenamiento) {
+        if (!allowedSystems.has(ej.sistemaEntrenamiento)) {
+          return {
+            valid: false,
+            error: `El ejercicio "${ej.nombre}" usa sistema ${ej.sistemaEntrenamiento} no permitido para ${expectedTipo}.`,
+          };
+        }
+        detectedSystemsInSessions.add(ej.sistemaEntrenamiento);
+
+        if (
+          ej.sistemaEntrenamiento === "PIRAMIDAL_ASCENDENTE" ||
+          ej.sistemaEntrenamiento === "PIRAMIDAL_DESCENDENTE"
+        ) {
+          const pyrCheck = validatePyramidProgression({
+            sistema: ej.sistemaEntrenamiento,
+            seriesProgresion: ej.seriesProgresion,
+          });
+          if (!pyrCheck.valid) {
+            return { valid: false, error: `${pyrCheck.error} (${ej.nombre})` };
+          }
+          totalPyramidsValidated++;
+        }
+
+        if (ej.sistemaEntrenamiento === "GVT_10X10") {
+          if (expectedTipo !== "INTERMEDIO" || nivel.trimestre === 1 || nivel.trimestre === 2) {
+            return {
+              valid: false,
+              error: `GVT_10X10 no está autorizado en ${expectedTipo} Trimestre ${nivel.trimestre || "-"} (${ej.nombre}).`,
+            };
+          }
+          if (targetMeta.usarVarianteConservadora) {
+            return {
+              valid: false,
+              error: `GVT 10x10 rechazado por restricciones de seguridad, capacidad física baja o inactividad reciente (${ej.nombre}).`,
+            };
+          }
+          if (ej.esTrabajoComplementario) {
+            return {
+              valid: false,
+              error: `Un ejercicio complementario ("${ej.nombre}") no debe etiquetarse como GVT_10X10; utilice volumen separado.`,
+            };
+          }
+          if (ej.series < 8 || ej.series > 10) {
+            return {
+              valid: false,
+              error: `El bloque GVT_10X10 en "${ej.nombre}" debe prescribir protocolo 10x10 (recibido series=${ej.series}).`,
+            };
+          }
+          gvtExercisesInSession++;
+          totalGvtExercisesInPlan++;
+        }
+
+        if (
+          ej.sistemaEntrenamiento === "SUPERSERIE" ||
+          ej.sistemaEntrenamiento === "SERIE_COMPUESTA" ||
+          ej.sistemaEntrenamiento === "SERIE_GIGANTE"
+        ) {
+          sessionAdvancedSystems.add(ej.sistemaEntrenamiento);
+        }
+      }
+    }
+
+    // Reglas GVT a nivel de sesión
+    if (gvtExercisesInSession > 1) {
+      return {
+        valid: false,
+        error: `No se debe aplicar GVT 10x10 de forma indiscriminada en "${sesion.nombre}" (${gvtExercisesInSession} ejercicios marcados con GVT). Máximo 1 ejercicio principal GVT por sesión.`,
+      };
+    }
+    if (gvtExercisesInSession >= totalEj) {
+      return {
+        valid: false,
+        error: `GVT 10x10 aplicado a todos los ejercicios de "${sesion.nombre}"; se requiere trabajo complementario con volumen separado.`,
+      };
+    }
+
+    // Regla Avanzado: no aplicar los tres sistemas avanzados simultáneamente en una misma sesión
+    if (expectedTipo === "AVANZADO" && sessionAdvancedSystems.size >= 3) {
+      return {
+        valid: false,
+        error: `No se deben mezclar simultáneamente SUPERSERIE, SERIE_COMPUESTA y SERIE_GIGANTE en "${sesion.nombre}".`,
+      };
+    }
+
+    // Validación estructural de agrupacionesMetodologicas en sesión
+    for (const grp of sesion.agrupacionesMetodologicas || []) {
+      const sys = grp.sistemaEntrenamiento;
+      if (!allowedSystems.has(sys)) {
+        return {
+          valid: false,
+          error: `Agrupación "${grp.grupoId}" usa sistema ${sys} no autorizado para ${expectedTipo}.`,
+        };
+      }
+      detectedSystemsInSessions.add(sys);
+
+      const resolvedGroupExercises: Array<(typeof sesion.ejercicios)[number]> = [];
+      for (const member of grp.ejerciciosGrupo) {
+        const found =
+          (member.ejercicioId && sessionById.get(member.ejercicioId)) ||
+          sessionByNormName.get(normalizeExerciseName(member.nombre));
+        if (!found) {
+          return {
+            valid: false,
+            error: `La agrupación "${grp.grupoId}" (${sesion.nombre}) referencia el ejercicio "${member.nombre}" que no pertenece a la sesión.`,
+          };
+        }
+        resolvedGroupExercises.push(found);
+      }
+
+      if (sys === "ANTAGONISTA") {
+        if (resolvedGroupExercises.length !== 2) {
+          return {
+            valid: false,
+            error: `El sistema ANTAGONISTA "${grp.grupoId}" requiere una pareja de exactamente 2 ejercicios (recibidos: ${resolvedGroupExercises.length}).`,
+          };
+        }
+        if (
+          !areExercisesCompatibleAntagonists(
+            resolvedGroupExercises[0],
+            resolvedGroupExercises[1]
+          )
+        ) {
+          return {
+            valid: false,
+            error: `Pareja antagonista incoherente en "${grp.grupoId}" (${sesion.nombre}): "${resolvedGroupExercises[0].nombre}" y "${resolvedGroupExercises[1].nombre}" no representan grupos opuestos.`,
+          };
+        }
+      } else if (sys === "GVT_10X10") {
+        if (targetMeta.usarVarianteConservadora) {
+          return {
+            valid: false,
+            error: `Agrupación GVT_10X10 no permitida por restricciones físicas o inactividad prolongada (${grp.grupoId}).`,
+          };
+        }
+        if (containsUnfoundedAbsoluteLoad(grp.cargaConservadora)) {
+          return {
+            valid: false,
+            error: `La cargaConservadora GVT no debe inventar pesos absolutos o %1RM ("${grp.cargaConservadora}").`,
+          };
+        }
+      } else if (sys === "SUPERSERIE") {
+        if (resolvedGroupExercises.length !== 2) {
+          return {
+            valid: false,
+            error: `La SUPERSERIE "${grp.grupoId}" requiere exactamente 2 ejercicios consecutivos.`,
+          };
+        }
+        if (
+          !areExercisesCompatibleAntagonists(
+            resolvedGroupExercises[0],
+            resolvedGroupExercises[1]
+          )
+        ) {
+          return {
+            valid: false,
+            error: `No confundir SUPERSERIE con SERIE_COMPUESTA en "${grp.grupoId}" (${sesion.nombre}): ambos ejercicios trabajan el mismo patrón muscular.`,
+          };
+        }
+      } else if (sys === "SERIE_COMPUESTA") {
+        if (resolvedGroupExercises.length !== 2) {
+          return {
+            valid: false,
+            error: `La SERIE_COMPUESTA "${grp.grupoId}" requiere exactamente 2 ejercicios consecutivos del mismo grupo o región muscular.`,
+          };
+        }
+        if (!areExercisesSameMuscleOrRegion(resolvedGroupExercises)) {
+          return {
+            valid: false,
+            error: `SERIE_COMPUESTA inválida en "${grp.grupoId}": "${resolvedGroupExercises[0].nombre}" y "${resolvedGroupExercises[1].nombre}" no pertenecen al mismo grupo o región muscular.`,
+          };
+        }
+      } else if (sys === "SERIE_GIGANTE") {
+        if (resolvedGroupExercises.length < 3) {
+          return {
+            valid: false,
+            error: `La SERIE_GIGANTE "${grp.grupoId}" requiere al menos 3 ejercicios consecutivos (recibidos: ${resolvedGroupExercises.length}).`,
+          };
+        }
+        if (targetMeta.usarVarianteConservadora) {
+          return {
+            valid: false,
+            error: `SERIE_GIGANTE rechazada por restricciones físicas, capacidad baja o inactividad reciente (${grp.grupoId}).`,
+          };
+        }
+        if (!areExercisesSameMuscleOrRegion(resolvedGroupExercises)) {
+          return {
+            valid: false,
+            error: `SERIE_GIGANTE inválida en "${grp.grupoId}": sus ejercicios deben enfocarse en el mismo grupo muscular o región relacionada.`,
+          };
+        }
+        if (
+          typeof grp.descansoEntreEjerciciosSegundos === "number" &&
+          grp.descansoEntreEjerciciosSegundos > 30
+        ) {
+          return {
+            valid: false,
+            error: `SERIE_GIGANTE "${grp.grupoId}" requiere descansos mínimos entre ejercicios (<= 30s, recibido ${grp.descansoEntreEjerciciosSegundos}s).`,
+          };
+        }
+      } else if (
+        sys === "PIRAMIDAL_ASCENDENTE" ||
+        sys === "PIRAMIDAL_DESCENDENTE"
+      ) {
+        for (const ex of resolvedGroupExercises) {
+          if (ex.seriesProgresion) {
+            const check = validatePyramidProgression({
+              sistema: sys,
+              seriesProgresion: ex.seriesProgresion,
+            });
+            if (!check.valid) {
+              return { valid: false, error: `${check.error} (${grp.grupoId})` };
+            }
+            totalPyramidsValidated++;
+          }
+        }
+      }
+    }
+  }
+
+  if (totalGvtExercisesInPlan > 2) {
+    return {
+      valid: false,
+      error: `Uso excesivo de GVT_10X10 en el microciclo (${totalGvtExercisesInPlan} bloques GVT). El sistema alemán debe aplicarse selectivamente en grupos prioritarios.`,
+    };
+  }
+
+  if (expectedTipo === "INICIAL" && totalPyramidsValidated === 0) {
+    return {
+      valid: false,
+      error:
+        "El nivel INICIAL debe incluir prescripción piramidal estructurada serie por serie (seriesProgresion en pirámide ascendente/descendente).",
+    };
+  }
+
+  for (const declaredSys of nivel.sistemasAplicados) {
+    if (!detectedSystemsInSessions.has(declaredSys)) {
+      return {
+        valid: false,
+        error: `El nivel declara "${declaredSys}" en sistemasAplicados pero ninguna sesión o agrupación lo ejecuta estructuralmente.`,
+      };
     }
   }
 
   return { valid: true };
 }
 
-function validateNutritionCompleteness(planAlimentacion: PlanAlimentacionJSON): IntegralValidationResult {
+function validateNutritionCompleteness(
+  planAlimentacion: PlanAlimentacionJSON
+): IntegralValidationResult {
   if (!Array.isArray(planAlimentacion.recetas) || planAlimentacion.recetas.length < 20) {
     return {
       valid: false,
@@ -313,7 +678,12 @@ function validateNutritionCompleteness(planAlimentacion: PlanAlimentacionJSON): 
     const hasIngredientes =
       (Array.isArray(receta.ingredientesDetalle) && receta.ingredientesDetalle.length > 0) ||
       (Array.isArray(receta.ingredientes) && receta.ingredientes.length > 0);
-    if (!hasIngredientes || !receta.macrosPorcion || !Array.isArray(receta.instrucciones) || receta.instrucciones.length === 0) {
+    if (
+      !hasIngredientes ||
+      !receta.macrosPorcion ||
+      !Array.isArray(receta.instrucciones) ||
+      receta.instrucciones.length === 0
+    ) {
       return {
         valid: false,
         error: `Receta incompleta detectada ("${receta.nombre}"): faltan ingredientes, macronutrientes o instrucciones.`,
@@ -337,12 +707,14 @@ export function validateTrainingBranchForTarget(
     return { valid: false, error: parsed.error, rawJson: parsed.rawJson };
   }
 
-  const targetLevel = resolveTargetLevelFromInput(input);
+  const targetMeta = resolveTargetMethodologyFromInput(input);
   const check = validateTrainingStructureAgainstTarget({
     planEntrenamiento: parsed.data.planEntrenamiento,
     metadataNivel: parsed.data.metadataGeneracion.nivelInicialRecomendado,
+    metadataNivelTipo: parsed.data.metadataGeneracion.nivelTipoObjetivo,
     input,
-    nivelObjetivoGeneracion: targetLevel,
+    nivelObjetivoGeneracion: targetMeta.nivelObjetivoGeneracion,
+    nivelTipoObjetivo: targetMeta.nivelTipoObjetivo,
     catalog,
   });
 
@@ -423,9 +795,7 @@ export function unifyAndValidateSplitAIOutput(
 }
 
 /**
- * Validación integral estricta posterior a la unificación y reconciliación del catálogo:
- * garantiza exactamente 1 nivel coincidente con `nivelObjetivoGeneracion`, frecuencia, sesiones únicas,
- * volumen, parámetros de prescripción completos, catálogo activo sin discrepancias, seguridad y 20+ recetas completas.
+ * Validación integral estricta posterior a la unificación y reconciliación del catálogo.
  */
 export function validateIntegralSingleLevelOutput(params: {
   output: PlanningAIOutput;
@@ -470,11 +840,14 @@ export function validateIntegralSingleLevelOutput(params: {
     }
   }
 
+  const targetMeta = resolveTargetMethodologyFromInput(input);
   const trainCheck = validateTrainingStructureAgainstTarget({
     planEntrenamiento: output.planEntrenamiento,
     metadataNivel: output.metadataGeneracion.nivelInicialRecomendado,
+    metadataNivelTipo: output.metadataGeneracion.nivelTipoObjetivo,
     input,
     nivelObjetivoGeneracion,
+    nivelTipoObjetivo: targetMeta.nivelTipoObjetivo,
     catalog,
   });
   if (!trainCheck.valid) return trainCheck;

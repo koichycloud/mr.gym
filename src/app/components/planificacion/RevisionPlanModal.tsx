@@ -212,9 +212,9 @@ export default function RevisionPlanModal({
                   className="select select-sm select-bordered text-xs"
                 >
                   <option value="">Mantener nivel actual ({perfil.nivel || "N/A"})</option>
-                  <option value="PRINCIPIANTE">Principiante</option>
-                  <option value="INTERMEDIO">Intermedio</option>
-                  <option value="AVANZADO">Avanzado</option>
+                  <option value="INICIAL">INICIAL (0 a &lt; 12 meses)</option>
+                  <option value="INTERMEDIO">INTERMEDIO (12 a &lt; 24 meses)</option>
+                  <option value="AVANZADO">AVANZADO (24+ meses)</option>
                 </select>
               </div>
             </div>

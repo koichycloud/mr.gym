@@ -11,6 +11,11 @@ import {
   historicalPlanEntrenamientoJSONSchema,
   planAlimentacionJSONSchema,
 } from "@/lib/validations";
+import {
+  inspectHistoricalTrainingPlan,
+  THREE_LEVEL_DEFINITIONS,
+  numeroToLevelTipo,
+} from "@/lib/training-methodology";
 
 function safeRevalidate(path: string) {
   try {
@@ -73,26 +78,43 @@ export async function cambiarNivelPlanEntrenamiento(input: z.infer<typeof cambia
         throw new Error("No se puede cambiar el nivel de un plan que no se encuentra activo.");
       }
 
+      const compat = inspectHistoricalTrainingPlan(plan);
+      if (compat.isOfficialThreeLevel && nuevoNivel > 3) {
+        throw new Error(
+          `El plan pertenece a la metodología oficial de 3 niveles (1=INICIAL, 2=INTERMEDIO, 3=AVANZADO). Nivel ${nuevoNivel} no es válido.`
+        );
+      }
+
       if (plan.nivelActual === nuevoNivel) {
         throw new Error(`El plan ya se encuentra en el Nivel ${nuevoNivel}.`);
       }
 
       const nivelAnterior = plan.nivelActual;
 
+      const formatLvl = (num: number) =>
+        compat.isOfficialThreeLevel ? numeroToLevelTipo(num) || `Nivel ${num}` : `Nivel ${num}`;
+
       const planActualizado = await tx.planEntrenamiento.update({
         where: { id: planId },
         data: {
           nivelActual: nuevoNivel,
           observaciones: motivo
-            ? `[Nivel ${nivelAnterior} -> Nivel ${nuevoNivel}]: ${motivo}`
+            ? `[${formatLvl(nivelAnterior)} -> ${formatLvl(nuevoNivel)}]: ${motivo}`
             : plan.observaciones,
         },
       });
 
-      return { planActualizado, nivelAnterior, socio: plan.socio };
+      return { planActualizado, nivelAnterior, socio: plan.socio, isThreeLevel: compat.isOfficialThreeLevel };
     });
 
-    const detalleAudit = `Cambio de nivel en PlanEntrenamiento v${resultado.planActualizado.version} para socio ${resultado.socio.codigo} (${resultado.socio.id}): Nivel ${resultado.nivelAnterior} -> Nivel ${nuevoNivel}.${motivo ? ` Motivo: ${motivo}` : ""}`;
+    const prevLbl = resultado.isThreeLevel
+      ? THREE_LEVEL_DEFINITIONS[numeroToLevelTipo(resultado.nivelAnterior) || "INICIAL"].tipo
+      : `Nivel ${resultado.nivelAnterior}`;
+    const nextLbl = resultado.isThreeLevel
+      ? THREE_LEVEL_DEFINITIONS[numeroToLevelTipo(nuevoNivel) || "INICIAL"].tipo
+      : `Nivel ${nuevoNivel}`;
+
+    const detalleAudit = `Cambio de nivel en PlanEntrenamiento v${resultado.planActualizado.version} para socio ${resultado.socio.codigo} (${resultado.socio.id}): ${prevLbl} -> ${nextLbl}.${motivo ? ` Motivo: ${motivo}` : ""}`;
 
     await logAction("CAMBIAR_NIVEL_PLAN_ENTRENAMIENTO", detalleAudit);
 
@@ -464,16 +486,19 @@ export async function createTrainingPlanManual(input: {
       return { success: false, error: "El socio no cuenta con un Perfil de Planificación activo." };
     }
 
-    // 3. Validar contenido con planEntrenamientoJSONSchema (1 nivel objetivo vigente o compatibilidad histórica multi-nivel)
-    const rawLevelsCount = Array.isArray((input.contenido as any)?.niveles)
-      ? (input.contenido as any).niveles.length
-      : 0;
-    const isHistoricalMultiLevel = rawLevelsCount > 1;
-    const parsedContenido = isHistoricalMultiLevel
-      ? historicalPlanEntrenamientoJSONSchema.safeParse(input.contenido)
-      : planEntrenamientoJSONSchema.safeParse(input.contenido);
+    // 3. Validar contenido con planEntrenamientoJSONSchema (metodología de 3 niveles o compatibilidad histórica)
+    const rawLevels = Array.isArray((input.contenido as any)?.niveles)
+      ? (input.contenido as any).niveles
+      : [];
+    const isNewThreeLevel =
+      rawLevels.length === 1 &&
+      typeof rawLevels[0]?.nivelTipo === "string" &&
+      ["INICIAL", "INTERMEDIO", "AVANZADO"].includes(rawLevels[0].nivelTipo);
+    const parsedContenido = isNewThreeLevel
+      ? planEntrenamientoJSONSchema.safeParse(input.contenido)
+      : historicalPlanEntrenamientoJSONSchema.safeParse(input.contenido);
     if (!parsedContenido.success) {
-      const errorMsg = parsedContenido.error.issues[0]?.message || "El contenido del plan debe incluir un nivel válido (1 a 6) con sesiones y ejercicios completos.";
+      const errorMsg = parsedContenido.error.issues[0]?.message || "El contenido del plan debe incluir un nivel oficial válido (INICIAL, INTERMEDIO o AVANZADO) con sesiones y ejercicios completos.";
       return { success: false, error: errorMsg };
     }
 

@@ -1,4 +1,21 @@
 import { z } from "zod"
+import {
+    NIVELES_OFICIALES_TRES,
+    NIVELES_PERFIL_ADMITIDOS,
+    BLOQUES_ESPECIALIZACION_AVANZADO,
+    SISTEMAS_ENTRENAMIENTO,
+    ROLES_EJERCICIO_GRUPO,
+    levelTipoToNumero,
+    THREE_LEVEL_DEFINITIONS,
+} from "./training-methodology"
+
+export {
+    NIVELES_OFICIALES_TRES,
+    NIVELES_PERFIL_ADMITIDOS,
+    BLOQUES_ESPECIALIZACION_AVANZADO,
+    SISTEMAS_ENTRENAMIENTO,
+    ROLES_EJERCICIO_GRUPO,
+}
 
 export const socioSchema = z.object({
     codigo: z.string().min(1, "El código es requerido").max(10, "Código muy largo"),
@@ -104,11 +121,12 @@ export const OBJETIVOS_PLANIFICACION = [
     "OTRO"
 ] as const
 
-export const NIVELES_PLANIFICACION = [
-    "PRINCIPIANTE",
-    "INTERMEDIO",
-    "AVANZADO"
-] as const
+export const NIVELES_PLANIFICACION = NIVELES_OFICIALES_TRES
+export const NIVELES_EJERCICIO = NIVELES_PERFIL_ADMITIDOS
+
+const perfilNivelSchema = z
+    .enum(NIVELES_PERFIL_ADMITIDOS)
+    .transform((v) => (v === "PRINCIPIANTE" ? "INICIAL" : v) as "INICIAL" | "INTERMEDIO" | "AVANZADO")
 
 export const DIAS_SEMANA_VALIDOS = [
     "LUNES",
@@ -127,7 +145,7 @@ export const createPlanningProfileSchema = z.object({
     fechaInicio: z.coerce.date().default(() => new Date()),
     objetivoPrincipal: z.enum(OBJETIVOS_PLANIFICACION),
     objetivoSecundario: z.string().max(250, "Objetivo secundario muy largo").optional().nullable(),
-    nivel: z.enum(NIVELES_PLANIFICACION),
+    nivel: perfilNivelSchema,
     tiempoEntrenando: z.string().max(100).optional().nullable(),
     experienciaPrevia: z.string().max(500).optional().nullable(),
     capacidadCardiovascular: z.string().max(100).optional().nullable(),
@@ -160,7 +178,7 @@ export const updatePlanningProfileSchema = z.object({
     id: z.string().min(1, "El ID del perfil es requerido"),
     objetivoPrincipal: z.enum(OBJETIVOS_PLANIFICACION).optional(),
     objetivoSecundario: z.string().max(250).optional().nullable(),
-    nivel: z.enum(NIVELES_PLANIFICACION).optional(),
+    nivel: perfilNivelSchema.optional(),
     tiempoEntrenando: z.string().max(100).optional().nullable(),
     experienciaPrevia: z.string().max(500).optional().nullable(),
     capacidadCardiovascular: z.string().max(100).optional().nullable(),
@@ -252,8 +270,16 @@ export const planningAIInputSchema = z.object({
     objetivos: z.object({
         principal: z.enum(OBJETIVOS_PLANIFICACION),
         secundario: z.string().max(250).optional().nullable(),
-        nivel: z.enum(NIVELES_PLANIFICACION),
-        nivelObjetivoGeneracion: z.number().int().min(1).max(6).optional(),
+        nivel: perfilNivelSchema,
+        nivelObjetivoGeneracion: z.number().int().min(1).max(3).optional(),
+        nivelTipoObjetivo: z.enum(NIVELES_OFICIALES_TRES).optional(),
+        trimestreObjetivo: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]).optional().nullable(),
+        bloqueEspecializacion: z.enum(BLOQUES_ESPECIALIZACION_AVANZADO).optional().nullable(),
+        mesesExperiencia: z.number().int().min(0).max(600).optional().nullable(),
+        mesesInactividad: z.number().int().min(0).max(240).optional().nullable(),
+        inactividadProlongada: z.boolean().optional(),
+        usarVarianteConservadora: z.boolean().optional(),
+        requiereRevisionClasificacion: z.boolean().optional(),
         tiempoEntrenando: z.string().max(100).optional().nullable(),
         experienciaPrevia: z.string().max(500).optional().nullable(),
     }),
@@ -286,7 +312,16 @@ export const planningAIInputSchema = z.object({
 
 export type PlanningAIInput = z.infer<typeof planningAIInputSchema>
 
-// 2. ESTRUCTURA JSON PLAN DE ENTRENAMIENTO (NIVEL ÚNICO OBJETIVO VIGENTE)
+// 2. ESTRUCTURA JSON PLAN DE ENTRENAMIENTO (METODOLOGÍA OFICIAL DE TRES NIVELES — NIVEL ÚNICO OBJETIVO)
+export const serieProgresionAISchema = z.object({
+    numeroSerie: z.number().int().min(1).max(12),
+    repeticiones: z.string().min(1, "Repeticiones de serie requeridas").max(40),
+    cargaRelativa: z.string().min(1, "Carga relativa o progresión requerida").max(120),
+    ordenCarga: z.number().int().min(1).max(12).optional().nullable(),
+    descansoSegundos: z.number().int().min(15).max(600),
+    intensidadRpe: z.number().min(1).max(10).optional().nullable(),
+})
+
 export const ejercicioAISchema = z.object({
     // FASE C: ejercicioId es string UUID o null/ausente para compatibilidad y reconciliación determinista.
     ejercicioId: z.string().optional().nullable().transform((val) => (val && val.trim().length > 0 ? val.trim() : null)),
@@ -295,11 +330,37 @@ export const ejercicioAISchema = z.object({
     series: z.number().int().min(1).max(10),
     repeticiones: z.string().min(1, "Repeticiones requeridas"),
     descansoSegundos: z.number().int().min(15).max(600),
-    tempo: z.string().max(20).optional().nullable(),
+    tempo: z.string().max(30).optional().nullable(),
     rpe: z.number().min(1).max(10).optional().nullable(),
+    sistemaEntrenamiento: z.enum(SISTEMAS_ENTRENAMIENTO).optional().nullable(),
+    grupoMetodoId: z.string().max(40).optional().nullable(),
+    esTrabajoComplementario: z.boolean().optional().nullable(),
+    indicacionMetodo: z.string().max(240).optional().nullable(),
+    seriesProgresion: z.array(serieProgresionAISchema).optional().nullable(),
     instrucciones: z.string().max(500).optional().nullable(),
     // FASE 7: observaciones adicionales por ejercicio (distintas de instrucciones técnicas)
     observaciones: z.string().max(500).optional().nullable(),
+})
+
+export const agrupacionMetodologicaAISchema = z.object({
+    grupoId: z.string().min(1, "Identificador de agrupación requerido").max(40),
+    sistemaEntrenamiento: z.enum(SISTEMAS_ENTRENAMIENTO),
+    grupoMuscularObjetivo: z.string().min(1, "Grupo muscular objetivo requerido").max(120),
+    grupoAgonista: z.string().max(80).optional().nullable(),
+    grupoAntagonista: z.string().max(80).optional().nullable(),
+    rondasOSets: z.number().int().min(1).max(12).optional().nullable(),
+    descansoEntreEjerciciosSegundos: z.number().int().min(0).max(300).optional().nullable(),
+    descansoEntreRondasSegundos: z.number().int().min(15).max(600).optional().nullable(),
+    protocolo: z.string().max(80).optional().nullable(),
+    cargaConservadora: z.string().max(200).optional().nullable(),
+    criteriosSuspension: z.string().max(300).optional().nullable(),
+    indicacionesTecnicas: z.string().max(300).optional().nullable(),
+    ejerciciosGrupo: z.array(z.object({
+        ejercicioId: z.string().optional().nullable(),
+        nombre: z.string().min(1),
+        orden: z.number().int().min(1).max(12),
+        rol: z.enum(ROLES_EJERCICIO_GRUPO).optional().nullable(),
+    })).min(1, "La agrupación debe incluir al menos 1 ejercicio"),
 })
 
 export const sesionEntrenamientoAISchema = z.object({
@@ -307,6 +368,7 @@ export const sesionEntrenamientoAISchema = z.object({
     dia: z.string().max(50).optional().nullable(),
     calentamiento: z.string().min(1, "Calentamiento requerido"),
     ejercicios: z.array(ejercicioAISchema).min(1, "La sesión debe contener al menos 1 ejercicio"),
+    agrupacionesMetodologicas: z.array(agrupacionMetodologicaAISchema).optional().nullable(),
     vueltaALaCalma: z.string().max(500).optional().nullable(),
     // FASE 7: campos de periodicidad — opcionales para compatibilidad histórica
     semana: z.number().int().min(1).max(52).optional().nullable(),
@@ -317,13 +379,101 @@ export const sesionEntrenamientoAISchema = z.object({
 })
 
 export const nivelEntrenamientoAISchema = z.object({
-    numeroNivel: z.number().int().min(1).max(6),
+    nivelTipo: z.enum(NIVELES_OFICIALES_TRES),
+    numeroNivel: z.number().int().min(1).max(3),
     nombreNivel: z.string().min(1, "Nombre de nivel requerido"),
+    trimestre: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]).optional().nullable(),
+    bloqueEspecializacion: z.enum(BLOQUES_ESPECIALIZACION_AVANZADO).optional().nullable(),
     objetivoEspecifico: z.string().min(1, "Objetivo específico requerido"),
-    duracionSugeridaSemanas: z.number().int().min(1).max(12),
+    sistemasAplicados: z.array(z.enum(SISTEMAS_ENTRENAMIENTO)).min(1, "Debe especificar al menos un sistema de entrenamiento aplicado"),
+    justificacionMetodo: z.string().min(1, "Justificación del método requerida"),
+    metodologiaAdaptadaPorSeguridad: z.boolean().optional().nullable(),
+    motivoAdaptacionSeguridad: z.string().max(300).optional().nullable(),
+    duracionSugeridaSemanas: z.number().int().min(1).max(24),
     criteriosDeProgreso: z.string().min(1, "Criterios de progreso requeridos"),
     criteriosDeRegresion: z.string().min(1, "Criterios de regresión requeridos"),
     sesiones: z.array(sesionEntrenamientoAISchema).min(1, "El nivel debe contener al menos 1 sesión"),
+    ajustesProgresion: z.object({
+        descripcionProgresion: z.string().max(500).optional().nullable(),
+        cambioVolumen: z.string().max(200).optional().nullable(),
+        cambioIntensidad: z.string().max(200).optional().nullable(),
+        cambioDescanso: z.string().max(200).optional().nullable(),
+        observacionesProgresion: z.string().max(500).optional().nullable(),
+    }).optional().nullable(),
+}).superRefine((lvl, ctx) => {
+    const expectedNum = levelTipoToNumero(lvl.nivelTipo)
+    if (lvl.numeroNivel !== expectedNum) {
+        ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: `numeroNivel (${lvl.numeroNivel}) no coincide con nivelTipo (${lvl.nivelTipo}, esperado ${expectedNum}).`,
+            path: ["numeroNivel"],
+        })
+    }
+    if (lvl.nivelTipo === "INICIAL" || lvl.nivelTipo === "INTERMEDIO") {
+        if (!lvl.trimestre || ![1, 2, 3, 4].includes(lvl.trimestre)) {
+            ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                message: `El nivel ${lvl.nivelTipo} debe indicar un trimestre válido (1 a 4).`,
+                path: ["trimestre"],
+            })
+        }
+        if (lvl.bloqueEspecializacion) {
+            ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                message: `El nivel ${lvl.nivelTipo} se organiza por trimestres, no por bloque de especialización avanzado.`,
+                path: ["bloqueEspecializacion"],
+            })
+        }
+    } else if (lvl.nivelTipo === "AVANZADO") {
+        if (!lvl.bloqueEspecializacion) {
+            ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                message: "El nivel AVANZADO debe indicar un bloqueEspecializacion válido (DESARROLLO, INTENSIFICACION, ESPECIALIZACION o CONSOLIDACION).",
+                path: ["bloqueEspecializacion"],
+            })
+        }
+        if (lvl.trimestre !== undefined && lvl.trimestre !== null) {
+            ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                message: "El nivel AVANZADO no debe imponer cuatro trimestres rígidos; utilice bloques adaptables.",
+                path: ["trimestre"],
+            })
+        }
+    }
+
+    const def = THREE_LEVEL_DEFINITIONS[lvl.nivelTipo]
+    const allowed = new Set<string>(
+        lvl.metodologiaAdaptadaPorSeguridad
+            ? [...def.sistemasPermitidos, ...def.sistemasConservadoresRespaldo]
+            : [...def.sistemasPermitidos]
+    )
+    for (const sys of lvl.sistemasAplicados) {
+        if (!allowed.has(sys)) {
+            ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                message: `El sistema de entrenamiento ${sys} no corresponde al nivel ${lvl.nivelTipo}.`,
+                path: ["sistemasAplicados"],
+            })
+        }
+    }
+})
+
+/**
+ * Schema histórico de nivel individual (escala 1..6 sin nivelTipo) para lectura/aprobación no destructiva.
+ */
+export const historicalNivelEntrenamientoAISchema = z.object({
+    numeroNivel: z.number().int().min(1).max(6),
+    nombreNivel: z.string().min(1, "Nombre de nivel requerido"),
+    objetivoEspecifico: z.string().min(1, "Objetivo específico requerido"),
+    duracionSugeridaSemanas: z.number().int().min(1).max(24),
+    criteriosDeProgreso: z.string().min(1, "Criterios de progreso requeridos"),
+    criteriosDeRegresion: z.string().min(1, "Criterios de regresión requeridos"),
+    sesiones: z.array(sesionEntrenamientoAISchema).min(1, "El nivel debe contener al menos 1 sesión"),
+    nivelTipo: z.enum(NIVELES_OFICIALES_TRES).optional().nullable(),
+    trimestre: z.number().int().min(1).max(4).optional().nullable(),
+    bloqueEspecializacion: z.enum(BLOQUES_ESPECIALIZACION_AVANZADO).optional().nullable(),
+    sistemasAplicados: z.array(z.enum(SISTEMAS_ENTRENAMIENTO)).optional().nullable(),
+    justificacionMetodo: z.string().optional().nullable(),
     ajustesProgresion: z.object({
         descripcionProgresion: z.string().max(500).optional().nullable(),
         cambioVolumen: z.string().max(200).optional().nullable(),
@@ -355,7 +505,7 @@ export const historicalPlanEntrenamientoJSONSchema = z.object({
     descripcionGeneral: z.string().min(1, "Descripción requerida"),
     splitSugerido: z.string().max(100).optional().nullable(),
     frecuenciaSemanal: z.number().int().min(1).max(7),
-    niveles: z.array(nivelEntrenamientoAISchema).min(1).max(6),
+    niveles: z.array(historicalNivelEntrenamientoAISchema).min(1).max(6),
 })
 
 export type HistoricalPlanEntrenamientoJSON = z.infer<typeof historicalPlanEntrenamientoJSONSchema>
@@ -458,10 +608,11 @@ export type PlanAlimentacionJSON = z.infer<typeof planAlimentacionJSONSchema>
 // 4. OUTPUT DEL MOTOR IA COMPLETO (NIVEL ÚNICO OBJETIVO + PLAN ALIMENTARIO)
 export const planningAIOutputSchema = z.object({
     metadataGeneracion: z.object({
-        versionSchema: z.literal("2.0"),
+        versionSchema: z.enum(["2.0", "3.0"]),
         timestamp: z.string(),
         resumenEstrategia: z.string().min(1),
-        nivelInicialRecomendado: z.number().int().min(1).max(6),
+        nivelInicialRecomendado: z.number().int().min(1).max(3),
+        nivelTipoObjetivo: z.enum(NIVELES_OFICIALES_TRES).optional(),
         justificacionNivelInicial: z.string().min(1),
     }),
     planEntrenamiento: planEntrenamientoJSONSchema,
@@ -475,16 +626,21 @@ export const planningAIOutputSchema = z.object({
 }).refine(
     (data) => data.planEntrenamiento.niveles[0]?.numeroNivel === data.metadataGeneracion.nivelInicialRecomendado,
     { message: "El nivel generado debe coincidir exactamente con metadataGeneracion.nivelInicialRecomendado" }
+).refine(
+    (data) =>
+        !data.metadataGeneracion.nivelTipoObjetivo ||
+        data.planEntrenamiento.niveles[0]?.nivelTipo === data.metadataGeneracion.nivelTipoObjetivo,
+    { message: "nivelTipo generado debe coincidir exactamente con metadataGeneracion.nivelTipoObjetivo" }
 )
 
 export type PlanningAIOutput = z.infer<typeof planningAIOutputSchema>
 
 /**
- * Schema histórico multi-nivel conservado solo para compatibilidad de lectura/aprobación de registros previos.
+ * Schema histórico multi-nivel / escala 1..6 conservado solo para compatibilidad de lectura/aprobación de registros previos.
  */
 export const historicalPlanningAIOutputSchema = z.object({
     metadataGeneracion: z.object({
-        versionSchema: z.literal("2.0"),
+        versionSchema: z.enum(["1.0", "2.0", "3.0"]),
         timestamp: z.string(),
         resumenEstrategia: z.string().min(1),
         nivelInicialRecomendado: z.number().int().min(1).max(6),
@@ -505,10 +661,11 @@ export type HistoricalPlanningAIOutput = z.infer<typeof historicalPlanningAIOutp
 // 4B. ESQUEMAS SEPARADOS PARA GENERACIÓN PARALELA EN 2 RAMAS (training_current_level + nutrition)
 export const trainingAIOutputSchema = z.object({
     metadataGeneracion: z.object({
-        versionSchema: z.literal("2.0"),
+        versionSchema: z.enum(["2.0", "3.0"]),
         timestamp: z.string(),
         resumenEstrategia: z.string().min(1),
-        nivelInicialRecomendado: z.number().int().min(1).max(6),
+        nivelInicialRecomendado: z.number().int().min(1).max(3),
+        nivelTipoObjetivo: z.enum(NIVELES_OFICIALES_TRES).optional(),
         justificacionNivelInicial: z.string().min(1),
     }),
     planEntrenamiento: planEntrenamientoJSONSchema,
@@ -520,6 +677,11 @@ export const trainingAIOutputSchema = z.object({
 }).refine(
     (data) => data.planEntrenamiento.niveles[0]?.numeroNivel === data.metadataGeneracion.nivelInicialRecomendado,
     { message: "El nivel generado debe coincidir exactamente con metadataGeneracion.nivelInicialRecomendado" }
+).refine(
+    (data) =>
+        !data.metadataGeneracion.nivelTipoObjetivo ||
+        data.planEntrenamiento.niveles[0]?.nivelTipo === data.metadataGeneracion.nivelTipoObjetivo,
+    { message: "nivelTipo generado debe coincidir exactamente con metadataGeneracion.nivelTipoObjetivo" }
 )
 
 export type TrainingAIOutput = z.infer<typeof trainingAIOutputSchema>
@@ -570,7 +732,7 @@ export const createEjercicioSchema = z.object({
     instrucciones: z.string().max(1000, "Las instrucciones no pueden exceder 1000 caracteres").optional().nullable(),
     grupoMuscular: z.enum(GRUPOS_MUSCULARES),
     grupoMuscularSecundario: z.string().max(100).optional().nullable(),
-    nivel: z.enum(NIVELES_PLANIFICACION),
+    nivel: z.enum(NIVELES_EJERCICIO),
     tipoEjercicio: z.enum(TIPOS_EJERCICIO),
     equipamientoRequerido: z.enum(EQUIPAMIENTO_EJERCICIO),
     restricciones: z.string().max(500, "Las restricciones no pueden exceder 500 caracteres").optional().nullable(),
@@ -584,7 +746,7 @@ export const updateEjercicioSchema = createEjercicioSchema.partial().extend({
 export const filterEjercicioSchema = z.object({
     query: z.string().optional(),
     grupoMuscular: z.enum(GRUPOS_MUSCULARES).optional(),
-    nivel: z.enum(NIVELES_PLANIFICACION).optional(),
+    nivel: z.enum(NIVELES_EJERCICIO).optional(),
     equipamientoRequerido: z.enum(EQUIPAMIENTO_EJERCICIO).optional(),
     activo: z.boolean().optional(),
 })

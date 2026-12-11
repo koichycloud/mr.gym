@@ -92,7 +92,7 @@ function makeHttpError(status: number, sdkStatus: string) {
   );
 }
 
-function buildInputForLevel(levelLabel: "PRINCIPIANTE" | "INTERMEDIO" | "AVANZADO", explicitTarget?: number): PlanningAIInput {
+function buildInputForLevel(levelLabel: "INICIAL" | "INTERMEDIO" | "AVANZADO", explicitTarget?: 1 | 2 | 3): PlanningAIInput {
   const numericDefault = levelLabel === "AVANZADO" ? 3 : levelLabel === "INTERMEDIO" ? 2 : 1;
   return {
     socio: { id: "socio-single-lvl", codigo: "SL-001", edad: 28, sexo: "M" },
@@ -111,7 +111,7 @@ function buildInputForLevel(levelLabel: "PRINCIPIANTE" | "INTERMEDIO" | "AVANZAD
       secundario: "Condición física general",
       nivel: levelLabel,
       nivelObjetivoGeneracion: explicitTarget ?? numericDefault,
-      tiempoEntrenando: levelLabel === "PRINCIPIANTE" ? "2 meses" : "2 años",
+      tiempoEntrenando: levelLabel === "INICIAL" ? "2 meses" : levelLabel === "INTERMEDIO" ? "14 meses" : "26 meses",
       experienciaPrevia: "Gimnasio",
     },
     disponibilidad: {
@@ -171,50 +171,56 @@ async function runSingleLevelSuite() {
     {
       const r1 = resolveNivelObjetivoGeneracion({
         activeTrainingPlan: null,
-        perfil: { nivel: "PRINCIPIANTE" },
+        perfil: { nivel: "INICIAL", tiempoEntrenando: "3 meses" },
       });
       assert(
-        r1.nivelObjetivoGeneracion === 1 && r1.origen === "EVALUACION_INICIAL",
-        "Primera generación PRINCIPIANTE sin plan vigente resuelve nivelObjetivoGeneracion = 1"
+        r1.nivelObjetivoGeneracion === 1 && r1.nivelTipoObjetivo === "INICIAL" && r1.origen === "EVALUACION_INICIAL",
+        "Primera generación INICIAL (3 meses) sin plan vigente resuelve nivelObjetivoGeneracion = 1"
       );
 
       const r2 = resolveNivelObjetivoGeneracion({
         activeTrainingPlan: null,
-        perfil: { nivel: "INTERMEDIO" },
+        perfil: { nivel: "INTERMEDIO", tiempoEntrenando: "15 meses" },
       });
       assert(
-        r2.nivelObjetivoGeneracion === 2 && r2.origen === "EVALUACION_INICIAL",
-        "Primera generación INTERMEDIO sin plan vigente resuelve nivelObjetivoGeneracion = 2"
+        r2.nivelObjetivoGeneracion === 2 && r2.nivelTipoObjetivo === "INTERMEDIO" && r2.origen === "EVALUACION_INICIAL",
+        "Primera generación INTERMEDIO (15 meses) sin plan vigente resuelve nivelObjetivoGeneracion = 2"
       );
 
       const r3 = resolveNivelObjetivoGeneracion({
-        activeTrainingPlan: { id: "p-act", activo: true, estado: "APROBADO", nivelActual: 3 },
-        perfil: { nivel: "PRINCIPIANTE" }, // aunque la evaluación inicial sea PRINCIPIANTE, respeta nivelActual=3 vigente
+        activeTrainingPlan: {
+          id: "p-act",
+          activo: true,
+          estado: "APROBADO",
+          nivelActual: 3,
+          contenido: { niveles: [{ nivelTipo: "AVANZADO", numeroNivel: 3 }] },
+        },
+        perfil: { nivel: "INICIAL", tiempoEntrenando: "3 meses" }, // aunque la evaluación inicial sea INICIAL, respeta plan válido AVANZADO(3)
       });
       assert(
-        r3.nivelObjetivoGeneracion === 3 && r3.origen === "PLAN_VIGENTE_ACTUAL",
-        "Reevaluación respeta el nivel actual asignado vigente (Nivel 3) por encima de la evaluación inicial"
+        r3.nivelObjetivoGeneracion === 3 && r3.nivelTipoObjetivo === "AVANZADO" && r3.origen === "PLAN_VIGENTE_ACTUAL",
+        "Reevaluación respeta el nivel actual asignado vigente en escala de 3 niveles (AVANZADO = 3)"
       );
 
       const rArchived = resolveNivelObjetivoGeneracion({
         activeTrainingPlan: { id: "p-old", activo: false, estado: "ARCHIVADO", nivelActual: 5 },
-        perfil: { nivel: "AVANZADO" },
+        perfil: { nivel: "AVANZADO", tiempoEntrenando: "28 meses" },
       });
       assert(
-        rArchived.nivelObjetivoGeneracion === 3 && rArchived.origen === "EVALUACION_INICIAL",
-        "Plan inactivo/archivado no fija nivel futuro; recalcula según evaluación (AVANZADO = 3)"
+        rArchived.nivelObjetivoGeneracion === 3 && rArchived.nivelTipoObjetivo === "AVANZADO" && rArchived.origen === "EVALUACION_INICIAL",
+        "Plan inactivo/archivado no fija nivel futuro; recalcula según experiencia (AVANZADO = 3)"
       );
 
       let threwOutOfRange = false;
       try {
         resolveNivelObjetivoGeneracion({
           activeTrainingPlan: { id: "p-bad", activo: true, estado: "APROBADO", nivelActual: 7 },
-          perfil: { nivel: "INTERMEDIO" },
+          perfil: { nivel: "INTERMEDIO", tiempoEntrenando: "14 meses" },
         });
       } catch {
         threwOutOfRange = true;
       }
-      assert(threwOutOfRange, "Nivel fuera de rango admitido (7) lanza error bloqueante en backend");
+      assert(threwOutOfRange, "Nivel histórico/fuera de rango (7) sin confirmación bloquea generación en backend");
     }
 
     // -------------------------------------------------------------------------
@@ -231,7 +237,7 @@ async function runSingleLevelSuite() {
     const catalog = await getActiveExerciseCatalog();
     assert(catalog.length >= 20, `Catálogo activo disponible para pruebas (${catalog.length} ejercicios)`);
 
-    const n1Input = buildInputForLevel("PRINCIPIANTE", 1);
+    const n1Input = buildInputForLevel("INICIAL", 1);
     const n1Mock = await new MockAIPlanningProvider("VALID", 0).generateStructuredPlan(
       n1Input,
       buildPlanningPrompt(n1Input, catalog)
@@ -380,7 +386,7 @@ async function runSingleLevelSuite() {
         `Rechaza salida cuando Gemini devuelve nivel distinto al objetivo (error: ${wrongTargetBranch.error})`
       );
 
-      const forgedN2Input = buildInputForLevel("PRINCIPIANTE", 2);
+      const forgedN2Input = buildInputForLevel("INTERMEDIO", 2);
       const forgedN2Mock = await new MockAIPlanningProvider("VALID", 0).generateStructuredPlan(
         forgedN2Input,
         buildPlanningPrompt(forgedN2Input, catalog)
@@ -484,7 +490,8 @@ async function runSingleLevelSuite() {
           version: 1,
           activo: true,
           objetivoPrincipal: "HIPERTROFIA",
-          nivel: "PRINCIPIANTE",
+          nivel: "INICIAL",
+          tiempoEntrenando: "2 meses",
           diasPorSemana: 4,
           duracionMinutos: 60,
           lesionesReportadas: "Tendinitis leve en muñeca derecha",
@@ -501,8 +508,8 @@ async function runSingleLevelSuite() {
       );
 
       // 3 & 4 & 8 & 12: Gemini devuelve Nivel 2 (o Nivel 3) cuando objetivo=1 -> aborta rama nutrition, persiste ERROR, 0 planes
-      for (const badTargetLevel of [2, 3]) {
-        const wrongInput = buildInputForLevel("PRINCIPIANTE", badTargetLevel);
+      for (const badTargetLevel of [2, 3] as const) {
+        const wrongInput = buildInputForLevel(badTargetLevel === 2 ? "INTERMEDIO" : "AVANZADO", badTargetLevel);
         const wrongMock = await new MockAIPlanningProvider("VALID", 0).generateStructuredPlan(
           wrongInput,
           buildPlanningPrompt(wrongInput, catalog)
@@ -678,7 +685,7 @@ async function runSingleLevelSuite() {
         `Reevaluación con plan vigente Nivel 3 resuelve nivelObjetivoGeneracion=3 (origen=${collectedReeval.origenNivelObjetivo})`
       );
 
-      const n3Input = buildInputForLevel("PRINCIPIANTE", 3);
+      const n3Input = buildInputForLevel("AVANZADO", 3);
       const n3Mock = await new MockAIPlanningProvider("VALID", 0).generateStructuredPlan(
         n3Input,
         buildPlanningPrompt(n3Input, catalog)

@@ -23,6 +23,11 @@ import {
 } from "lucide-react";
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
+import {
+  normalizePerfilNivelAlias,
+  parseProfileMethodologyMeta,
+  BLOQUE_AVANZADO_LABELS,
+} from "@/lib/training-methodology";
 
 interface EvaluacionPerfilSectionProps {
   socio: {
@@ -232,7 +237,7 @@ export default function EvaluacionPerfilSection({
           <div>
             <span className="opacity-60 block text-[10px] uppercase font-bold">Nivel</span>
             <strong className="text-xs text-base-content truncate block font-bold">
-              {activeProfile.nivel || "Principiante"}
+              {normalizePerfilNivelAlias(activeProfile.nivel) || "INICIAL"}
             </strong>
           </div>
           <div>
@@ -354,31 +359,47 @@ export default function EvaluacionPerfilSection({
             >
               <span className="font-bold text-xs text-base-content flex items-center gap-2">
                 <Award className="w-4 h-4 text-primary" />
-                3. Experiencia y Nivel Atlético
+                3. Experiencia y Clasificación Oficial
               </span>
               <div className="flex items-center gap-2">
                 <span className="text-[11px] opacity-70 hidden sm:inline">
-                  {activeProfile.nivel || "Principiante"} • {activeProfile.tiempoEntrenando || "Sin tiempo declarado"}
+                  {normalizePerfilNivelAlias(activeProfile.nivel) || "INICIAL"} •{" "}
+                  {activeProfile.tiempoEntrenando || "Sin experiencia declarada"}
                 </span>
                 {openGroups.experiencia ? <ChevronUp className="w-4 h-4 text-base-content/60" /> : <ChevronDown className="w-4 h-4 text-base-content/60" />}
               </div>
             </button>
-            {openGroups.experiencia && (
-              <div className="p-4 bg-base-100 border-t border-base-200 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-                <div className="bg-base-200/50 p-3 rounded-lg">
-                  <span className="opacity-60 block text-[10px]">Nivel Inicial:</span>
-                  <strong className="text-xs text-base-content block mt-0.5">{activeProfile.nivel || "PRINCIPIANTE"}</strong>
+            {openGroups.experiencia && (() => {
+              const expMeta = parseProfileMethodologyMeta(activeProfile);
+              const nivelOficial = normalizePerfilNivelAlias(activeProfile.nivel) || "INICIAL";
+              return (
+                <div className="p-4 bg-base-100 border-t border-base-200 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                  <div className="bg-base-200/50 p-3 rounded-lg">
+                    <span className="opacity-60 block text-[10px]">Clasificación Oficial:</span>
+                    <strong className="text-xs text-base-content block mt-0.5">
+                      {nivelOficial}
+                      {expMeta.trimestreExplicito ? ` · Trimestre ${expMeta.trimestreExplicito}` : ""}
+                      {expMeta.bloqueExplicito ? ` · ${BLOQUE_AVANZADO_LABELS[expMeta.bloqueExplicito]}` : ""}
+                    </strong>
+                  </div>
+                  <div className="bg-base-200/50 p-3 rounded-lg">
+                    <span className="opacity-60 block text-[10px]">Experiencia Real Entrenando:</span>
+                    <strong className="text-xs text-base-content block mt-0.5">
+                      {activeProfile.tiempoEntrenando || "No declarada (requiere clasificación)"}
+                    </strong>
+                    {expMeta.inactividadProlongada && (
+                      <span className="text-[10px] text-warning font-semibold block mt-1">
+                        Inactividad reciente: {expMeta.mesesInactividad} meses (revisión requerida)
+                      </span>
+                    )}
+                  </div>
+                  <div className="bg-base-200/50 p-3 rounded-lg">
+                    <span className="opacity-60 block text-[10px]">Experiencia Previa:</span>
+                    <p className="mt-0.5 text-base-content">{activeProfile.experienciaPrevia || "Sin historial previo reportado"}</p>
+                  </div>
                 </div>
-                <div className="bg-base-200/50 p-3 rounded-lg">
-                  <span className="opacity-60 block text-[10px]">Tiempo Entrenando:</span>
-                  <strong className="text-xs text-base-content block mt-0.5">{activeProfile.tiempoEntrenando || "No declarado"}</strong>
-                </div>
-                <div className="bg-base-200/50 p-3 rounded-lg">
-                  <span className="opacity-60 block text-[10px]">Experiencia Previa:</span>
-                  <p className="mt-0.5 text-base-content">{activeProfile.experienciaPrevia || "Sin historial previo reportado"}</p>
-                </div>
-              </div>
-            )}
+              );
+            })()}
           </div>
 
           {/* GRUPO 4: DISPONIBILIDAD */}

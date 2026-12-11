@@ -15,6 +15,18 @@ import {
   resolveProposalViewerRole,
 } from "@/lib/proposal-presenter";
 import {
+  BLOQUES_ESPECIALIZACION_AVANZADO,
+  BLOQUE_AVANZADO_LABELS,
+  classifyExperienceMonths,
+  deriveDefaultTrimestreForLevel,
+  formatExperienceDurationText,
+  inspectHistoricalTrainingPlan,
+  normalizePerfilNivelAlias,
+  parseProfileMethodologyMeta,
+  type BloqueEspecializacionAvanzado,
+  type TrimestreOficial,
+} from "@/lib/training-methodology";
+import {
   Dumbbell,
   Clock,
   Apple,
@@ -111,9 +123,9 @@ const OBJETIVOS = [
 ];
 
 const NIVELES = [
-  { value: "PRINCIPIANTE", label: "Principiante (< 6 meses)" },
-  { value: "INTERMEDIO", label: "Intermedio (6 meses - 2 años)" },
-  { value: "AVANZADO", label: "Avanzado (> 2 años)" },
+  { value: "INICIAL", label: "INICIAL (0 a < 12 meses)" },
+  { value: "INTERMEDIO", label: "INTERMEDIO (12 a < 24 meses)" },
+  { value: "AVANZADO", label: "AVANZADO (24+ meses)" },
 ];
 
 export default function PlanificacionTab({
@@ -723,11 +735,11 @@ export default function PlanificacionTab({
 
             <div>
               <label className="block font-semibold mb-1">
-                Nivel Atlético <span className="text-error">*</span>
+                Nivel Metodológico Oficial <span className="text-error">*</span>
               </label>
               <select
                 required
-                value={formData.nivel}
+                value={normalizePerfilNivelAlias(formData.nivel) || "INICIAL"}
                 onChange={(e) => setFormData({ ...formData, nivel: e.target.value })}
                 className="select select-bordered select-sm w-full"
               >
@@ -762,22 +774,185 @@ export default function PlanificacionTab({
               />
             </div>
 
-            <div>
-              <label className="block font-semibold mb-1">Tiempo Entrenando</label>
-              <input
-                type="text"
-                placeholder="Ej. 6 meses, 1 año, Primera vez"
-                value={formData.tiempoEntrenando}
-                onChange={(e) => setFormData({ ...formData, tiempoEntrenando: e.target.value })}
-                className="input input-bordered input-sm w-full"
-              />
-            </div>
+            {(() => {
+              const metaExp = parseProfileMethodologyMeta({
+                tiempoEntrenando: formData.tiempoEntrenando,
+                experienciaPrevia: formData.experienciaPrevia,
+              });
+              const currentLevel = normalizePerfilNivelAlias(formData.nivel) || "INICIAL";
+              const syncMetaToTiempo = (patch: {
+                mesesExperiencia?: number | null;
+                mesesInactividad?: number | null;
+                trimestreObjetivo?: TrimestreOficial | null;
+                bloqueEspecializacion?: BloqueEspecializacionAvanzado | null;
+                nivel?: string;
+                confirmado?: boolean;
+              }) => {
+                const nextMeses =
+                  patch.mesesExperiencia !== undefined
+                    ? patch.mesesExperiencia
+                    : metaExp.mesesExperiencia;
+                const nextInact =
+                  patch.mesesInactividad !== undefined
+                    ? patch.mesesInactividad
+                    : metaExp.mesesInactividad;
+                const nextNivel = patch.nivel || currentLevel;
+                const baseTxt = formatExperienceDurationText({
+                  mesesExperiencia: nextMeses,
+                  mesesInactividad: nextInact,
+                  trimestreObjetivo:
+                    nextNivel === "AVANZADO"
+                      ? null
+                      : patch.trimestreObjetivo !== undefined
+                      ? patch.trimestreObjetivo
+                      : metaExp.trimestreExplicito,
+                  bloqueEspecializacion:
+                    nextNivel === "AVANZADO"
+                      ? patch.bloqueEspecializacion !== undefined
+                        ? patch.bloqueEspecializacion
+                        : metaExp.bloqueExplicito
+                      : null,
+                  nivel: nextNivel,
+                  fallbackText: formData.tiempoEntrenando,
+                });
+                const isConf = patch.confirmado ?? metaExp.confirmacionEntrenadorNivel;
+                const finalTxt =
+                  isConf && !baseTxt.toLowerCase().includes("confirmado")
+                    ? [baseTxt, "Nivel confirmado"].filter(Boolean).join(" · ").slice(0, 100)
+                    : baseTxt;
+                setFormData({
+                  ...formData,
+                  nivel: nextNivel,
+                  tiempoEntrenando: finalTxt,
+                });
+              };
 
-            <div>
+              return (
+                <>
+                  <div>
+                    <label className="block font-semibold mb-1">
+                      Meses Reales Entrenando <span className="text-error">*</span>
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={600}
+                      placeholder="Ej. 0, 8, 14, 26"
+                      value={metaExp.mesesExperiencia !== null ? metaExp.mesesExperiencia : ""}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        if (raw === "") {
+                          setFormData({ ...formData, tiempoEntrenando: "" });
+                          return;
+                        }
+                        const num = Math.max(0, Math.floor(Number(raw)));
+                        const cls = classifyExperienceMonths(num);
+                        syncMetaToTiempo({
+                          mesesExperiencia: num,
+                          nivel: cls.nivelTipo,
+                          trimestreObjetivo:
+                            cls.nivelTipo === "AVANZADO"
+                              ? null
+                              : deriveDefaultTrimestreForLevel(cls.nivelTipo, num, false),
+                        });
+                      }}
+                      className="input input-bordered input-sm w-full"
+                    />
+                    <span className="text-[10px] opacity-70 block mt-0.5">
+                      0–11m: INICIAL · 12–23m: INTERMEDIO · 24+m: AVANZADO (no usar antigüedad de membresía)
+                    </span>
+                  </div>
+
+                  <div>
+                    <label className="block font-semibold mb-1">
+                      Tiempo / Etapa Declarada <span className="text-error">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="Ej. 0 meses, 11 meses, 14 meses, 24 meses"
+                      value={formData.tiempoEntrenando}
+                      onChange={(e) => setFormData({ ...formData, tiempoEntrenando: e.target.value })}
+                      className="input input-bordered input-sm w-full"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-semibold mb-1">Meses de Inactividad Reciente</label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={240}
+                      placeholder="0 si entrena de forma continua"
+                      value={metaExp.mesesInactividad !== null ? metaExp.mesesInactividad : ""}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        const num = raw === "" ? null : Math.max(0, Math.floor(Number(raw)));
+                        syncMetaToTiempo({ mesesInactividad: num });
+                      }}
+                      className="input input-bordered input-sm w-full"
+                    />
+                  </div>
+
+                  {currentLevel === "AVANZADO" ? (
+                    <div>
+                      <label className="block font-semibold mb-1">Bloque de Especialización</label>
+                      <select
+                        value={metaExp.bloqueExplicito || "DESARROLLO"}
+                        onChange={(e) =>
+                          syncMetaToTiempo({
+                            bloqueEspecializacion: e.target.value as BloqueEspecializacionAvanzado,
+                          })
+                        }
+                        className="select select-bordered select-sm w-full"
+                      >
+                        {BLOQUES_ESPECIALIZACION_AVANZADO.map((b) => (
+                          <option key={b} value={b}>
+                            {BLOQUE_AVANZADO_LABELS[b]}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  ) : (
+                    <div>
+                      <label className="block font-semibold mb-1">Trimestre Actual (1–4)</label>
+                      <select
+                        value={metaExp.trimestreExplicito || deriveDefaultTrimestreForLevel(currentLevel, metaExp.mesesExperiencia, metaExp.inactividadProlongada) || 1}
+                        onChange={(e) =>
+                          syncMetaToTiempo({
+                            trimestreObjetivo: Number(e.target.value) as TrimestreOficial,
+                          })
+                        }
+                        className="select select-bordered select-sm w-full"
+                      >
+                        <option value={1}>Trimestre 1</option>
+                        <option value={2}>Trimestre 2</option>
+                        <option value={3}>Trimestre 3</option>
+                        <option value={4}>Trimestre 4</option>
+                      </select>
+                    </div>
+                  )}
+
+                  <div className="sm:col-span-2 flex items-center gap-2 pt-1">
+                    <input
+                      id="confirm-trainer-level"
+                      type="checkbox"
+                      checked={metaExp.confirmacionEntrenadorNivel}
+                      onChange={(e) => syncMetaToTiempo({ confirmado: e.target.checked })}
+                      className="checkbox checkbox-xs checkbox-primary"
+                    />
+                    <label htmlFor="confirm-trainer-level" className="text-[11px] opacity-85 cursor-pointer">
+                      Confirmación técnica del entrenador sobre la clasificación actual (útil ante inactividad o transición de escala previa 1–6)
+                    </label>
+                  </div>
+                </>
+              );
+            })()}
+
+            <div className="sm:col-span-2">
               <label className="block font-semibold mb-1">Experiencia Previa en Deportes/Gimnasio</label>
               <input
                 type="text"
-                placeholder="Ej. Fútbol amateur, natación, crossfit previo"
+                placeholder="Ej. Fútbol amateur, natación, pausa de 6 meses"
                 value={formData.experienciaPrevia}
                 onChange={(e) => setFormData({ ...formData, experienciaPrevia: e.target.value })}
                 className="input input-bordered input-sm w-full"
@@ -1190,7 +1365,7 @@ export default function PlanificacionTab({
                   </h3>
                   <p className="text-xs text-base-content/70 mt-1">
                     {planEntrenamientoActivo
-                      ? `${planEntrenamientoActivo.titulo || "Personalizado"} • Nivel ${planEntrenamientoActivo.nivelActual || 1} • v${planEntrenamientoActivo.version}`
+                      ? `${planEntrenamientoActivo.titulo || "Personalizado"} • ${inspectHistoricalTrainingPlan(planEntrenamientoActivo).displayLabel} • v${planEntrenamientoActivo.version}`
                       : "Rutinas progresivas, sesiones, ejercicios, series y repeticiones."}
                   </p>
                 </div>

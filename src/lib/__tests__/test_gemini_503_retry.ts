@@ -48,7 +48,7 @@ function createSampleInput(): PlanningAIInput {
       principal: "HIPERTROFIA",
       secundario: "Fuerza",
       nivel: "INTERMEDIO",
-      tiempoEntrenando: "1-2 años",
+      tiempoEntrenando: "14 meses",
       experienciaPrevia: "Gimnasio",
     },
     disponibilidad: {
@@ -494,6 +494,7 @@ async function runRetry503Suite() {
           activo: true,
           objetivoPrincipal: "HIPERTROFIA",
           nivel: "INTERMEDIO",
+          tiempoEntrenando: "14 meses",
           diasPorSemana: 3,
           duracionMinutos: 60,
           lesionesReportadas: "Molestia leve en rodilla derecha",

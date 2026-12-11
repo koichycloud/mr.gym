@@ -311,7 +311,8 @@ export default function PlanIASection({
           nivelInicialRecomendado: activeEnt?.nivelActual || plan.nivelActual || 1,
           justificacionNivelInicial:
             viewerRole === "trainer" ? "Plan aprobado y materializado." : undefined,
-          versionSchema: "2.0",
+          versionSchema:
+            activeEnt?.contenido?.niveles?.[0]?.nivelTipo ? "3.0" : "2.0",
         },
         planEntrenamiento: activeEnt
           ? {

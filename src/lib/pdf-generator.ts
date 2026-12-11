@@ -1,5 +1,12 @@
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
+import {
+  BloqueEspecializacionAvanzado,
+  BLOQUE_AVANZADO_LABELS,
+  NivelOficialTipo,
+  SistemaEntrenamientoTipo,
+  TRAINING_SYSTEM_LABELS,
+} from "./training-methodology";
 
 export interface PDFExportOptions {
   socioNombre: string;
@@ -15,6 +22,8 @@ export interface TrainingPlanPDFData {
   version: number;
   estado: string;
   nivelActual: number;
+  nivelOficialLabel?: string | null;
+  mesesExperiencia?: number | null;
   frecuenciaSemanal: number;
   splitSugerido?: string | null;
   fechaInicio?: string;
@@ -22,7 +31,13 @@ export interface TrainingPlanPDFData {
   observaciones?: string | null;
   niveles: Array<{
     numeroNivel: number;
+    nivelTipo?: NivelOficialTipo | null;
     nombreNivel: string;
+    trimestre?: number | null;
+    bloqueEspecializacion?: BloqueEspecializacionAvanzado | null;
+    sistemasAplicados?: SistemaEntrenamientoTipo[] | null;
+    justificacionMetodo?: string | null;
+    motivoAdaptacionSeguridad?: string | null;
     objetivoEspecifico: string;
     duracionSugeridaSemanas: number;
     criteriosDeProgreso: string;
@@ -32,6 +47,22 @@ export interface TrainingPlanPDFData {
       dia?: string | null;
       calentamiento: string;
       vueltaALaCalma?: string | null;
+      agrupacionesMetodologicas?: Array<{
+        grupoId: string;
+        sistemaEntrenamiento: SistemaEntrenamientoTipo;
+        grupoMuscularObjetivo: string;
+        grupoAgonista?: string | null;
+        grupoAntagonista?: string | null;
+        descansoEntreEjerciciosSegundos?: number | null;
+        descansoEntreRondasSegundos?: number | null;
+        protocolo?: string | null;
+        cargaConservadora?: string | null;
+        criteriosSuspension?: string | null;
+        ejerciciosGrupo: Array<{
+          nombre: string;
+          orden: number;
+        }>;
+      }> | null;
       ejercicios: Array<{
         nombre: string;
         grupoMuscular: string;
@@ -40,6 +71,17 @@ export interface TrainingPlanPDFData {
         descansoSegundos: number;
         tempo?: string | null;
         rpe?: number | null;
+        sistemaEntrenamiento?: SistemaEntrenamientoTipo | null;
+        grupoMetodoId?: string | null;
+        esTrabajoComplementario?: boolean | null;
+        indicacionMetodo?: string | null;
+        seriesProgresion?: Array<{
+          numeroSerie: number;
+          repeticiones: string;
+          cargaRelativa: string;
+          descansoSegundos: number;
+          intensidadRpe?: number | null;
+        }> | null;
         instrucciones?: string | null;
       }>;
     }>;
@@ -145,7 +187,14 @@ export function generateTrainingPlanPDF(
 
   doc.setFontSize(10);
   doc.setFont("helvetica", "normal");
-  doc.text(`Estado: ${data.estado} | Nivel Actual Asignado: Nivel ${data.nivelActual}`, 14, y);
+  const headerNivelText = data.nivelOficialLabel || `Nivel ${data.nivelActual}`;
+  doc.text(
+    `Estado: ${data.estado} | Nivel Vigente: ${headerNivelText}${
+      typeof data.mesesExperiencia === "number" ? ` (${data.mesesExperiencia}m exp.)` : ""
+    }`,
+    14,
+    y
+  );
   doc.text(`Frecuencia: ${data.frecuenciaSemanal} días/semana | Split: ${data.splitSugerido || "Personalizado"}`, pageWidth - 14, y, { align: "right" });
   y += 8;
 
@@ -175,7 +224,19 @@ export function generateTrainingPlanPDF(
     doc.setTextColor(isNivelActual ? 255 : 30, isNivelActual ? 255 : 41, isNivelActual ? 255 : 59);
     doc.setFont("helvetica", "bold");
     doc.setFontSize(11);
-    doc.text(`NIVEL ${nivel.numeroNivel}: ${nivel.nombreNivel.toUpperCase()}${isNivelActual ? " (NIVEL VIGENTE ASIGNADO)" : ""}`, 18, y + 6);
+    const etapaSuffix = nivel.trimestre
+      ? ` · TRIMESTRE ${nivel.trimestre}`
+      : nivel.bloqueEspecializacion && nivel.bloqueEspecializacion in BLOQUE_AVANZADO_LABELS
+      ? ` · ${BLOQUE_AVANZADO_LABELS[nivel.bloqueEspecializacion].toUpperCase()}`
+      : "";
+    const levelPrefix = nivel.nivelTipo
+      ? nivel.nivelTipo
+      : `NIVEL ${nivel.numeroNivel}`;
+    doc.text(
+      `${levelPrefix}${etapaSuffix}: ${nivel.nombreNivel.toUpperCase()}${isNivelActual ? " (VIGENTE)" : ""}`,
+      18,
+      y + 6
+    );
     y += 12;
 
     doc.setTextColor(51, 65, 85);
@@ -183,6 +244,21 @@ export function generateTrainingPlanPDF(
     doc.setFont("helvetica", "normal");
     doc.text(`Objetivo: ${nivel.objetivoEspecifico}`, 14, y);
     y += 5;
+    if (Array.isArray(nivel.sistemasAplicados) && nivel.sistemasAplicados.length > 0) {
+      const sisNames = nivel.sistemasAplicados
+        .map((s) => TRAINING_SYSTEM_LABELS[s] || s)
+        .join(", ");
+      doc.text(`Sistemas de entrenamiento: ${sisNames}`, 14, y);
+      y += 4.5;
+    }
+    if (nivel.justificacionMetodo) {
+      doc.text(`Metodología: ${nivel.justificacionMetodo.slice(0, 140)}`, 14, y);
+      y += 4.5;
+    }
+    if (nivel.motivoAdaptacionSeguridad) {
+      doc.text(`Adaptación por seguridad: ${nivel.motivoAdaptacionSeguridad.slice(0, 140)}`, 14, y);
+      y += 4.5;
+    }
     doc.text(`Duración Sugerida: ${nivel.duracionSugeridaSemanas} semanas | Progreso: ${nivel.criteriosDeProgreso.slice(0, 90)}`, 14, y);
     y += 6;
 
@@ -203,27 +279,69 @@ export function generateTrainingPlanPDF(
       doc.text(`Calentamiento: ${sesion.calentamiento}`, 14, y);
       y += 5;
 
-      const tableData = sesion.ejercicios.map((ej) => [
-        ej.nombre,
-        ej.grupoMuscular,
-        `${ej.series}`,
-        ej.repeticiones,
-        `${ej.descansoSegundos}s`,
-        ej.rpe ? `RPE ${ej.rpe}` : (ej.tempo || "-"),
-        ej.instrucciones || "-"
-      ]);
+      const tableData = sesion.ejercicios.map((ej) => {
+        const methodTag = ej.sistemaEntrenamiento
+          ? `[${TRAINING_SYSTEM_LABELS[ej.sistemaEntrenamiento] || ej.sistemaEntrenamiento}] `
+          : ej.esTrabajoComplementario
+          ? "[Complementario] "
+          : "";
+        const pyramidText =
+          Array.isArray(ej.seriesProgresion) && ej.seriesProgresion.length > 0
+            ? ` | Series: ${ej.seriesProgresion
+                .map((sp) => `S${sp.numeroSerie}:${sp.repeticiones}(${sp.cargaRelativa})`)
+                .join(" / ")}`
+            : "";
+        return [
+          ej.nombre,
+          ej.grupoMuscular,
+          `${ej.series}`,
+          ej.repeticiones,
+          `${ej.descansoSegundos}s`,
+          ej.rpe ? `RPE ${ej.rpe}` : ej.tempo || "-",
+          `${methodTag}${ej.instrucciones || "-"}${pyramidText}`,
+        ];
+      });
 
       autoTable(doc, {
         startY: y,
-        head: [["Ejercicio", "Grupo Muscular", "Series", "Reps", "Descanso", "Intensidad", "Instrucciones"]],
+        head: [["Ejercicio", "Grupo Muscular", "Series", "Reps", "Descanso", "Intensidad", "Método / Instrucciones"]],
         body: tableData,
         theme: "striped",
         headStyles: { fillColor: [30, 41, 59], fontSize: 8, fontStyle: "bold" },
-        bodyStyles: { fontSize: 8 },
+        bodyStyles: { fontSize: 7.5 },
         margin: { left: 14, right: 14 },
       });
 
-      y = (doc as any).lastAutoTable.finalY + 6;
+      y = (doc as any).lastAutoTable.finalY + 5;
+
+      if (
+        Array.isArray(sesion.agrupacionesMetodologicas) &&
+        sesion.agrupacionesMetodologicas.length > 0
+      ) {
+        doc.setFontSize(8);
+        doc.setTextColor(51, 65, 85);
+        for (const grp of sesion.agrupacionesMetodologicas) {
+          if (y > 265) {
+            doc.addPage();
+            y = 20;
+          }
+          const sisLbl = TRAINING_SYSTEM_LABELS[grp.sistemaEntrenamiento] || grp.sistemaEntrenamiento;
+          const orderText = grp.ejerciciosGrupo
+            .map((m) => `${m.orden}.${m.nombre}`)
+            .join(" -> ");
+          const detailBits = [
+            `${sisLbl} (${grp.grupoId}): ${orderText}`,
+            grp.protocolo ? `Protocolo ${grp.protocolo}` : null,
+            grp.cargaConservadora ? `Carga: ${grp.cargaConservadora}` : null,
+            grp.criteriosSuspension ? `Suspensión: ${grp.criteriosSuspension}` : null,
+          ]
+            .filter(Boolean)
+            .join(" | ");
+          doc.text(detailBits.slice(0, 145), 14, y);
+          y += 4;
+        }
+        y += 2;
+      }
     });
 
     y += 4;
@@ -447,9 +565,11 @@ export function generateCombinedPlanPDF(
   const nivelesCount = Array.isArray(trainingData.niveles) ? trainingData.niveles.length : 0;
   const trainingSubtitle =
     nivelesCount === 1 && trainingData.niveles[0]
-      ? `Entrenamiento (Nivel ${trainingData.niveles[0].numeroNivel})`
+      ? trainingData.niveles[0].nivelTipo
+        ? `Entrenamiento (${trainingData.niveles[0].nivelTipo})`
+        : `Entrenamiento (Nivel ${trainingData.niveles[0].numeroNivel})`
       : nivelesCount > 1
-      ? `Entrenamiento (${nivelesCount} Niveles)`
+      ? `Entrenamiento (${nivelesCount} Niveles Históricos)`
       : "Entrenamiento Personalizado";
   doc.text(`${trainingSubtitle} + Plan Nutricional (20+ Recetas)`, pageWidth / 2, 85, { align: "center" });
 

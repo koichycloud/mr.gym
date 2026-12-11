@@ -15,7 +15,7 @@ import {
 import { evaluatePlanningSafety } from "./safety-evaluator";
 import { getActiveExerciseCatalog, reconcilePlanTrainingExercises } from "./catalog-helper";
 import { getAIPlanningProvider } from "./provider-factory";
-import { resolveTargetLevelFromInput } from "./target-level";
+import { resolveTargetMethodologyFromInput } from "./target-level";
 import {
   PlanningEngineOptions,
   PlanningEngineResult,
@@ -93,7 +93,8 @@ export async function executePlanningGeneration(
   // 2. Sanitización y eliminación estricta de PII (inyectando nivelObjetivoGeneracion protegido)
   const tSanitize = Date.now();
   const sanitizedInput = sanitizePlanningAIInput(rawData);
-  const nivelObjetivoGeneracion = resolveTargetLevelFromInput(sanitizedInput);
+  const targetMeta = resolveTargetMethodologyFromInput(sanitizedInput);
+  const nivelObjetivoGeneracion = targetMeta.nivelObjetivoGeneracion;
 
   // 3. Obtener catálogo activo de ejercicios para inyección en prompt y reconciliación
   let activeCatalog: Awaited<ReturnType<typeof getActiveExerciseCatalog>>;
@@ -163,7 +164,7 @@ export async function executePlanningGeneration(
             usuarioId: validUsuarioId,
             numeroGeneracion,
             modeloUtilizado: provider.name,
-            versionSchema: "2.0",
+            versionSchema: "3.0",
             estado: "ERROR",
             requiresHumanReview: true,
             banderasAdvertencia: [errorMsg],
@@ -326,6 +327,7 @@ export async function executePlanningGeneration(
         perfilId: rawData.perfil.id,
         socioId: rawData.socio.id,
         nivelObjetivoGeneracion,
+        nivelTipoObjetivo: targetMeta.nivelTipoObjetivo,
         requiresHumanReview: true,
         banderasAdvertencia: [errorMsg],
         metrics: effectiveMetrics,
@@ -366,6 +368,7 @@ export async function executePlanningGeneration(
         perfilId: rawData.perfil.id,
         socioId: rawData.socio.id,
         nivelObjetivoGeneracion,
+        nivelTipoObjetivo: targetMeta.nivelTipoObjetivo,
         requiresHumanReview: true,
         banderasAdvertencia: [errorMsg],
         metrics: effectiveMetrics,
@@ -400,6 +403,7 @@ export async function executePlanningGeneration(
         perfilId: rawData.perfil.id,
         socioId: rawData.socio.id,
         nivelObjetivoGeneracion,
+        nivelTipoObjetivo: targetMeta.nivelTipoObjetivo,
         requiresHumanReview: true,
         banderasAdvertencia: [errorMsg],
         metrics: effectiveMetrics,
@@ -462,6 +466,7 @@ export async function executePlanningGeneration(
         perfilId: rawData.perfil.id,
         socioId: rawData.socio.id,
         nivelObjetivoGeneracion,
+        nivelTipoObjetivo: targetMeta.nivelTipoObjetivo,
         requiresHumanReview: true,
         banderasAdvertencia: [errorMsg],
         metrics: effectiveMetrics,
@@ -492,6 +497,7 @@ export async function executePlanningGeneration(
         perfilId: rawData.perfil.id,
         socioId: rawData.socio.id,
         nivelObjetivoGeneracion,
+        nivelTipoObjetivo: targetMeta.nivelTipoObjetivo,
         requiresHumanReview: true,
         banderasAdvertencia: [errorMsg],
         metrics: effectiveMetrics,
@@ -634,6 +640,7 @@ export async function executePlanningGeneration(
       perfilId: rawData.perfil.id,
       socioId: rawData.socio.id,
       nivelObjetivoGeneracion,
+      nivelTipoObjetivo: targetMeta.nivelTipoObjetivo,
       output: finalizedOutput,
       requiresHumanReview: safetyEvaluation.requiresHumanReview,
       banderasAdvertencia: safetyEvaluation.banderasAdvertencia,

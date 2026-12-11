@@ -14,6 +14,12 @@ import {
 } from "./types";
 import { PlanningAIInput } from "../validations";
 import {
+  BLOQUES_ESPECIALIZACION_AVANZADO,
+  NIVELES_OFICIALES_TRES,
+  ROLES_EJERCICIO_GRUPO,
+  SISTEMAS_ENTRENAMIENTO,
+} from "../training-methodology";
+import {
   ParallelAIRateLimiter,
   defaultParallelAIRateLimiter,
 } from "./rate-limiter";
@@ -31,7 +37,11 @@ export const PLANNING_AI_RESPONSE_SCHEMA = {
         versionSchema: { type: Type.STRING },
         timestamp: { type: Type.STRING },
         resumenEstrategia: { type: Type.STRING },
-        nivelInicialRecomendado: { type: Type.INTEGER },
+        nivelInicialRecomendado: { type: Type.INTEGER, minimum: 1, maximum: 3 },
+        nivelTipoObjetivo: {
+          type: Type.STRING,
+          enum: [...NIVELES_OFICIALES_TRES],
+        },
         justificacionNivelInicial: { type: Type.STRING },
       },
       required: [
@@ -39,6 +49,7 @@ export const PLANNING_AI_RESPONSE_SCHEMA = {
         "timestamp",
         "resumenEstrategia",
         "nivelInicialRecomendado",
+        "nivelTipoObjetivo",
         "justificacionNivelInicial",
       ],
     },
@@ -251,6 +262,78 @@ export const PLANNING_AI_RESPONSE_SCHEMA = {
   ],
 };
 
+const COMPACT_SERIE_PROGRESION_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    numeroSerie: { type: Type.INTEGER, minimum: 1, maximum: 12 },
+    repeticiones: { type: Type.STRING },
+    cargaRelativa: { type: Type.STRING },
+    ordenCarga: { type: Type.INTEGER, minimum: 1, maximum: 12 },
+    descansoSegundos: { type: Type.INTEGER, minimum: 15, maximum: 600 },
+    intensidadRpe: { type: Type.NUMBER, minimum: 1, maximum: 10 },
+  },
+  required: [
+    "numeroSerie",
+    "repeticiones",
+    "cargaRelativa",
+    "ordenCarga",
+    "descansoSegundos",
+    "intensidadRpe",
+  ],
+};
+
+const COMPACT_AGRUPACION_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    grupoId: { type: Type.STRING },
+    sistemaEntrenamiento: {
+      type: Type.STRING,
+      enum: [...SISTEMAS_ENTRENAMIENTO],
+    },
+    grupoMuscularObjetivo: { type: Type.STRING },
+    grupoAgonista: { type: Type.STRING },
+    grupoAntagonista: { type: Type.STRING },
+    rondasOSets: { type: Type.INTEGER, minimum: 1, maximum: 12 },
+    descansoEntreEjerciciosSegundos: {
+      type: Type.INTEGER,
+      minimum: 0,
+      maximum: 300,
+    },
+    descansoEntreRondasSegundos: {
+      type: Type.INTEGER,
+      minimum: 15,
+      maximum: 600,
+    },
+    protocolo: { type: Type.STRING },
+    cargaConservadora: { type: Type.STRING },
+    criteriosSuspension: { type: Type.STRING },
+    indicacionesTecnicas: { type: Type.STRING },
+    ejerciciosGrupo: {
+      type: Type.ARRAY,
+      minItems: "1",
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          ejercicioId: { type: Type.STRING },
+          nombre: { type: Type.STRING },
+          orden: { type: Type.INTEGER, minimum: 1, maximum: 12 },
+          rol: {
+            type: Type.STRING,
+            enum: [...ROLES_EJERCICIO_GRUPO],
+          },
+        },
+        required: ["nombre", "orden", "rol"],
+      },
+    },
+  },
+  required: [
+    "grupoId",
+    "sistemaEntrenamiento",
+    "grupoMuscularObjetivo",
+    "ejerciciosGrupo",
+  ],
+};
+
 const COMPACT_EJERCICIO_SCHEMA = {
   type: Type.OBJECT,
   properties: {
@@ -262,6 +345,17 @@ const COMPACT_EJERCICIO_SCHEMA = {
     descansoSegundos: { type: Type.INTEGER, minimum: 15, maximum: 600 },
     tempo: { type: Type.STRING },
     rpe: { type: Type.NUMBER, minimum: 1, maximum: 10 },
+    sistemaEntrenamiento: {
+      type: Type.STRING,
+      enum: [...SISTEMAS_ENTRENAMIENTO],
+    },
+    grupoMetodoId: { type: Type.STRING },
+    esTrabajoComplementario: { type: Type.BOOLEAN },
+    indicacionMetodo: { type: Type.STRING },
+    seriesProgresion: {
+      type: Type.ARRAY,
+      items: COMPACT_SERIE_PROGRESION_SCHEMA,
+    },
   },
   required: [
     "ejercicioId",
@@ -282,10 +376,30 @@ const COMPACT_NIVELES_SCHEMA = {
   items: {
     type: Type.OBJECT,
     properties: {
-      numeroNivel: { type: Type.INTEGER, minimum: 1, maximum: 6 },
+      nivelTipo: {
+        type: Type.STRING,
+        enum: [...NIVELES_OFICIALES_TRES],
+      },
+      numeroNivel: { type: Type.INTEGER, minimum: 1, maximum: 3 },
       nombreNivel: { type: Type.STRING },
+      trimestre: { type: Type.INTEGER, minimum: 1, maximum: 4 },
+      bloqueEspecializacion: {
+        type: Type.STRING,
+        enum: [...BLOQUES_ESPECIALIZACION_AVANZADO],
+      },
       objetivoEspecifico: { type: Type.STRING },
-      duracionSugeridaSemanas: { type: Type.INTEGER, minimum: 1, maximum: 12 },
+      sistemasAplicados: {
+        type: Type.ARRAY,
+        minItems: "1",
+        items: {
+          type: Type.STRING,
+          enum: [...SISTEMAS_ENTRENAMIENTO],
+        },
+      },
+      justificacionMetodo: { type: Type.STRING },
+      metodologiaAdaptadaPorSeguridad: { type: Type.BOOLEAN },
+      motivoAdaptacionSeguridad: { type: Type.STRING },
+      duracionSugeridaSemanas: { type: Type.INTEGER, minimum: 1, maximum: 24 },
       criteriosDeProgreso: { type: Type.STRING },
       criteriosDeRegresion: { type: Type.STRING },
       sesiones: {
@@ -302,15 +416,22 @@ const COMPACT_NIVELES_SCHEMA = {
               minItems: "1",
               items: COMPACT_EJERCICIO_SCHEMA,
             },
+            agrupacionesMetodologicas: {
+              type: Type.ARRAY,
+              items: COMPACT_AGRUPACION_SCHEMA,
+            },
           },
           required: ["nombre", "calentamiento", "ejercicios"],
         },
       },
     },
     required: [
+      "nivelTipo",
       "numeroNivel",
       "nombreNivel",
       "objetivoEspecifico",
+      "sistemasAplicados",
+      "justificacionMetodo",
       "duracionSugeridaSemanas",
       "criteriosDeProgreso",
       "criteriosDeRegresion",

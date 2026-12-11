@@ -1,8 +1,20 @@
 /**
  * Presentador y reglas de autorización de propuestas y planes de entrenamiento/alimentación IA.
  * Centraliza la separación estricta entre la Vista del Socio y la Vista del Entrenador,
- * la normalización no destructiva de sesiones/ejercicios/recetas y las advertencias de seguridad.
+ * la metodología oficial de 3 niveles (INICIAL, INTERMEDIO, AVANZADO), compatibilidad histórica 1–6
+ * no destructiva, normalización de sesiones/ejercicios/recetas y advertencias de seguridad.
  */
+
+import {
+  BloqueEspecializacionAvanzado,
+  BLOQUE_AVANZADO_LABELS,
+  inspectHistoricalTrainingPlan,
+  NivelOficialTipo,
+  parseProfileMethodologyMeta,
+  SistemaEntrenamientoTipo,
+  THREE_LEVEL_DEFINITIONS,
+  TRAINING_SYSTEM_LABELS,
+} from "./training-methodology";
 
 export type ProposalViewerRole = "socio" | "trainer";
 
@@ -20,6 +32,36 @@ export interface SocioIdentityInfo {
   codigo?: string | null;
 }
 
+export interface NormalizedPyramidSet {
+  numeroSerie: number;
+  repeticiones: string;
+  cargaRelativa: string;
+  descansoSegundos: number;
+  intensidadRpe: number | null;
+}
+
+export interface NormalizedMethodGrouping {
+  grupoId: string;
+  sistemaEntrenamiento: SistemaEntrenamientoTipo;
+  sistemaLabel: string;
+  grupoMuscularObjetivo: string;
+  grupoAgonista: string | null;
+  grupoAntagonista: string | null;
+  rondasOSets: number | null;
+  descansoEntreEjerciciosSegundos: number | null;
+  descansoEntreRondasSegundos: number | null;
+  protocolo: string | null;
+  cargaConservadora: string | null;
+  criteriosSuspension: string | null;
+  indicacionesTecnicas: string | null;
+  ejerciciosGrupo: Array<{
+    ejercicioId: string | null;
+    nombre: string;
+    orden: number;
+    rol: string | null;
+  }>;
+}
+
 export interface NormalizedExercise {
   index: number;
   nombre: string;
@@ -29,6 +71,12 @@ export interface NormalizedExercise {
   descansoSegundos: number | null;
   tempo: string | null;
   rpe: string | number | null;
+  sistemaEntrenamiento: SistemaEntrenamientoTipo | null;
+  sistemaLabel: string | null;
+  grupoMetodoId: string | null;
+  esTrabajoComplementario: boolean;
+  indicacionMetodo: string | null;
+  seriesProgresion: NormalizedPyramidSet[];
   instrucciones: string | null;
   observaciones: string | null;
   variante: string | null;
@@ -46,11 +94,23 @@ export interface NormalizedSession {
   calentamiento: string | null;
   vueltaALaCalma: string | null;
   ejercicios: NormalizedExercise[];
+  agrupacionesMetodologicas: NormalizedMethodGrouping[];
 }
 
 export interface NormalizedTrainingLevel {
   numeroNivel: number;
+  nivelTipo: NivelOficialTipo | null;
+  escala: "TRES_NIVELES" | "SEIS_NIVELES_HISTORICA";
+  displayBadge: string;
   nombreNivel: string;
+  trimestre: number | null;
+  bloqueEspecializacion: BloqueEspecializacionAvanzado | null;
+  bloqueLabel: string | null;
+  sistemasAplicados: SistemaEntrenamientoTipo[];
+  sistemasLabels: string[];
+  justificacionMetodo: string | null;
+  metodologiaAdaptadaPorSeguridad: boolean;
+  motivoAdaptacionSeguridad: string | null;
   objetivoEspecifico: string;
   duracionSugeridaSemanas: number | null;
   criteriosDeProgreso: string | null;
@@ -111,6 +171,13 @@ export interface ProposalHeaderSummary {
   frecuenciaSemanal: number | null;
   splitSugerido: string | null;
   nivelInicialRecomendado: number;
+  nivelTipoOficial: NivelOficialTipo | null;
+  nivelOficialLabel: string;
+  escalaNiveles: "TRES_NIVELES" | "SEIS_NIVELES_HISTORICA";
+  mesesExperiencia: number | null;
+  trimestreActual: number | null;
+  bloqueEspecializacion: BloqueEspecializacionAvanzado | null;
+  historicalReviewNotice: string | null;
   justificacionNivelInicial: string | null;
   nivelAsignadoSocio: number;
   resumenEstrategia: string | null;
@@ -145,6 +212,10 @@ export interface ProposalTrainingPresentation {
   frecuenciaSemanal: number | null;
   nivelInicialRecomendado: number;
   nivelAsignadoSocio: number;
+  nivelOficialLabel: string;
+  escalaNiveles: "TRES_NIVELES" | "SEIS_NIVELES_HISTORICA";
+  mesesExperiencia: number | null;
+  historicalReviewNotice: string | null;
   justificacionNivelInicial: string | null;
   totalNivelesPlanificados: number;
   nivelesVisibles: NormalizedTrainingLevel[];
@@ -259,6 +330,10 @@ export function resolveNivelInicialRecomendado(generacion: any): number {
   if (planEnt.nivelInicialRecomendado != null) {
     return clampLevel(planEnt.nivelInicialRecomendado, 1);
   }
+  const compat = inspectHistoricalTrainingPlan(generacion);
+  if (compat.nivelActualNumero !== null) {
+    return compat.nivelActualNumero;
+  }
   if (generacion?.nivelActual != null) {
     return clampLevel(generacion.nivelActual, 1);
   }
@@ -275,8 +350,9 @@ export function resolveNivelInicialRecomendado(generacion: any): number {
 }
 
 export function resolveAssignedLevelForSocio(generacion: any): number {
+  const compat = inspectHistoricalTrainingPlan(generacion);
   if (generacion?.nivelActual != null) {
-    return clampLevel(generacion.nivelActual, 1);
+    return Math.max(1, Math.min(compat.isHistoricalSixLevel ? 6 : 3, Math.round(Number(generacion.nivelActual))));
   }
   const output = generacion?.rawOutput || {};
   if (output?.planEntrenamiento?.nivelActual != null) {
@@ -325,23 +401,95 @@ export function getRecipeMomentLabel(r: any): string {
 
 export function normalizeExercises(rawList: any[]): NormalizedExercise[] {
   if (!Array.isArray(rawList)) return [];
-  return rawList.map((ej, idx) => ({
-    index: idx,
-    nombre: cleanString(ej?.nombre || ej?.nombreEjercicio) || `Ejercicio ${idx + 1}`,
-    grupoMuscular: cleanString(ej?.grupoMuscular) || "General",
-    series: ej?.series ?? "-",
-    repeticiones: cleanString(String(ej?.repeticiones ?? "")) || "-",
-    descansoSegundos:
-      typeof ej?.descansoSegundos === "number" && Number.isFinite(ej.descansoSegundos)
-        ? ej.descansoSegundos
-        : null,
-    tempo: cleanString(ej?.tempo ? String(ej.tempo) : null),
-    rpe: ej?.rpe !== undefined && ej?.rpe !== null && String(ej.rpe).trim() !== "" ? ej.rpe : null,
-    instrucciones: cleanString(ej?.instrucciones),
-    observaciones: cleanString(ej?.observaciones),
-    variante: cleanString(ej?.variante),
-    ejercicioId: cleanString(ej?.ejercicioId),
-  }));
+  return rawList.map((ej, idx) => {
+    const sys =
+      typeof ej?.sistemaEntrenamiento === "string" &&
+      (ej.sistemaEntrenamiento in TRAINING_SYSTEM_LABELS)
+        ? (ej.sistemaEntrenamiento as SistemaEntrenamientoTipo)
+        : null;
+
+    const seriesProgresion: NormalizedPyramidSet[] = Array.isArray(ej?.seriesProgresion)
+      ? ej.seriesProgresion.map((sp: any, sIdx: number) => ({
+          numeroSerie: Number(sp?.numeroSerie || sIdx + 1),
+          repeticiones: cleanString(String(sp?.repeticiones ?? "")) || "-",
+          cargaRelativa: cleanString(sp?.cargaRelativa) || "Progresiva",
+          descansoSegundos:
+            typeof sp?.descansoSegundos === "number" ? sp.descansoSegundos : 60,
+          intensidadRpe:
+            typeof sp?.intensidadRpe === "number" ? sp.intensidadRpe : null,
+        }))
+      : [];
+
+    return {
+      index: idx,
+      nombre: cleanString(ej?.nombre || ej?.nombreEjercicio) || `Ejercicio ${idx + 1}`,
+      grupoMuscular: cleanString(ej?.grupoMuscular) || "General",
+      series: ej?.series ?? "-",
+      repeticiones: cleanString(String(ej?.repeticiones ?? "")) || "-",
+      descansoSegundos:
+        typeof ej?.descansoSegundos === "number" && Number.isFinite(ej.descansoSegundos)
+          ? ej.descansoSegundos
+          : null,
+      tempo: cleanString(ej?.tempo ? String(ej.tempo) : null),
+      rpe:
+        ej?.rpe !== undefined && ej?.rpe !== null && String(ej.rpe).trim() !== ""
+          ? ej.rpe
+          : null,
+      sistemaEntrenamiento: sys,
+      sistemaLabel: sys ? TRAINING_SYSTEM_LABELS[sys] : null,
+      grupoMetodoId: cleanString(ej?.grupoMetodoId),
+      esTrabajoComplementario: Boolean(ej?.esTrabajoComplementario),
+      indicacionMetodo: cleanString(ej?.indicacionMetodo),
+      seriesProgresion,
+      instrucciones: cleanString(ej?.instrucciones),
+      observaciones: cleanString(ej?.observaciones),
+      variante: cleanString(ej?.variante),
+      ejercicioId: cleanString(ej?.ejercicioId),
+    };
+  });
+}
+
+function normalizeMethodGroupings(rawGroups: any[]): NormalizedMethodGrouping[] {
+  if (!Array.isArray(rawGroups)) return [];
+  return rawGroups
+    .filter((g) => g && typeof g.sistemaEntrenamiento === "string")
+    .map((g, idx) => {
+      const sys = g.sistemaEntrenamiento as SistemaEntrenamientoTipo;
+      return {
+        grupoId: cleanString(g.grupoId) || `M-${idx + 1}`,
+        sistemaEntrenamiento: sys,
+        sistemaLabel: TRAINING_SYSTEM_LABELS[sys] || sys,
+        grupoMuscularObjetivo: cleanString(g.grupoMuscularObjetivo) || "General",
+        grupoAgonista: cleanString(g.grupoAgonista),
+        grupoAntagonista: cleanString(g.grupoAntagonista),
+        rondasOSets:
+          typeof g.rondasOSets === "number" && Number.isFinite(g.rondasOSets)
+            ? g.rondasOSets
+            : null,
+        descansoEntreEjerciciosSegundos:
+          typeof g.descansoEntreEjerciciosSegundos === "number"
+            ? g.descansoEntreEjerciciosSegundos
+            : null,
+        descansoEntreRondasSegundos:
+          typeof g.descansoEntreRondasSegundos === "number"
+            ? g.descansoEntreRondasSegundos
+            : null,
+        protocolo: cleanString(g.protocolo),
+        cargaConservadora: cleanString(g.cargaConservadora),
+        criteriosSuspension: cleanString(g.criteriosSuspension),
+        indicacionesTecnicas: cleanString(g.indicacionesTecnicas),
+        ejerciciosGrupo: Array.isArray(g.ejerciciosGrupo)
+          ? g.ejerciciosGrupo
+              .map((m: any, mIdx: number) => ({
+                ejercicioId: cleanString(m?.ejercicioId),
+                nombre: cleanString(m?.nombre) || `Ejercicio ${mIdx + 1}`,
+                orden: typeof m?.orden === "number" ? m.orden : mIdx + 1,
+                rol: cleanString(m?.rol),
+              }))
+              .sort((a: any, b: any) => a.orden - b.orden)
+          : [],
+      };
+    });
 }
 
 function deriveSessionFocus(sesion: any, ejercicios: NormalizedExercise[]): string {
@@ -364,11 +512,22 @@ export function normalizeTrainingLevels(
   rawLevels: any[],
   recommendedInitialLevel: number,
   assignedCurrentLevel: number,
-  fallbackDurationMinutes: number | null = null
+  fallbackDurationMinutes: number | null = null,
+  escalaDefault: "TRES_NIVELES" | "SEIS_NIVELES_HISTORICA" = "SEIS_NIVELES_HISTORICA"
 ): NormalizedTrainingLevel[] {
   if (!Array.isArray(rawLevels)) return [];
 
+  const isMultiHistorical = rawLevels.length > 1;
+
   const normalized = rawLevels.map((n, idx) => {
+    const rawTipo =
+      typeof n?.nivelTipo === "string" && n.nivelTipo in THREE_LEVEL_DEFINITIONS
+        ? (n.nivelTipo as NivelOficialTipo)
+        : null;
+    const escala: "TRES_NIVELES" | "SEIS_NIVELES_HISTORICA" =
+      !isMultiHistorical && (rawTipo !== null || escalaDefault === "TRES_NIVELES")
+        ? "TRES_NIVELES"
+        : "SEIS_NIVELES_HISTORICA";
     const numeroNivel = clampLevel(n?.numeroNivel ?? n?.nivel ?? idx + 1, idx + 1);
     const rawSesiones = Array.isArray(n?.sesiones)
       ? n.sesiones
@@ -378,6 +537,9 @@ export function normalizeTrainingLevels(
 
     const sesiones: NormalizedSession[] = rawSesiones.map((s: any, sIdx: number) => {
       const ejercicios = normalizeExercises(s?.ejercicios || []);
+      const agrupacionesMetodologicas = normalizeMethodGroupings(
+        s?.agrupacionesMetodologicas || []
+      );
       const rawDur = s?.duracionEstimadaMinutos ?? s?.duracionMinutos ?? fallbackDurationMinutes;
       const duracionEstimadaMinutos =
         typeof rawDur === "number" && Number.isFinite(rawDur) && rawDur > 0 ? rawDur : null;
@@ -393,12 +555,47 @@ export function normalizeTrainingLevels(
         calentamiento: cleanString(s?.calentamiento),
         vueltaALaCalma: cleanString(s?.vueltaALaCalma),
         ejercicios,
+        agrupacionesMetodologicas,
       };
     });
 
+    const rawTrimestre =
+      typeof n?.trimestre === "number" && [1, 2, 3, 4].includes(n.trimestre)
+        ? n.trimestre
+        : null;
+    const rawBloque =
+      typeof n?.bloqueEspecializacion === "string" &&
+      n.bloqueEspecializacion in BLOQUE_AVANZADO_LABELS
+        ? (n.bloqueEspecializacion as BloqueEspecializacionAvanzado)
+        : null;
+    const rawSistemas: SistemaEntrenamientoTipo[] = Array.isArray(n?.sistemasAplicados)
+      ? n.sistemasAplicados.filter(
+          (s: any): s is SistemaEntrenamientoTipo =>
+            typeof s === "string" && s in TRAINING_SYSTEM_LABELS
+        )
+      : [];
+
+    const displayBadge =
+      rawTipo !== null
+        ? rawTipo
+        : escala === "TRES_NIVELES"
+        ? THREE_LEVEL_DEFINITIONS[numeroNivel === 3 ? "AVANZADO" : numeroNivel === 2 ? "INTERMEDIO" : "INICIAL"].tipo
+        : `Nivel ${numeroNivel} (Escala histórica 1–6)`;
+
     return {
       numeroNivel,
+      nivelTipo: rawTipo,
+      escala,
+      displayBadge,
       nombreNivel: cleanString(n?.nombreNivel || n?.enfoqueNivel) || `Nivel ${numeroNivel}`,
+      trimestre: rawTrimestre,
+      bloqueEspecializacion: rawBloque,
+      bloqueLabel: rawBloque ? BLOQUE_AVANZADO_LABELS[rawBloque] : null,
+      sistemasAplicados: rawSistemas,
+      sistemasLabels: rawSistemas.map((s) => TRAINING_SYSTEM_LABELS[s]),
+      justificacionMetodo: cleanString(n?.justificacionMetodo),
+      metodologiaAdaptadaPorSeguridad: Boolean(n?.metodologiaAdaptadaPorSeguridad),
+      motivoAdaptacionSeguridad: cleanString(n?.motivoAdaptacionSeguridad),
       objetivoEspecifico:
         cleanString(n?.objetivoEspecifico || n?.enfoqueNivel) ||
         "Desarrollo técnico, control postural y adaptación progresiva.",
@@ -686,13 +883,25 @@ export function buildProposalPresentation(params: {
     "Socio";
   const socioCodigo = cleanString(socioData?.codigo);
 
+  const compat = inspectHistoricalTrainingPlan(generacion);
   const statusMeta = getStatusMeta(generacion?.estado);
   const recommendedLevel = resolveNivelInicialRecomendado(generacion);
   const assignedSocioLevel = resolveAssignedLevelForSocio(generacion);
 
+  const profileMeta = parseProfileMethodologyMeta({
+    mesesExperiencia: snapshot?.objetivos?.mesesExperiencia ?? null,
+    tiempoEntrenando:
+      snapshot?.objetivos?.tiempoEntrenando ?? perfil?.tiempoEntrenando ?? null,
+    experienciaPrevia:
+      snapshot?.objetivos?.experienciaPrevia ?? perfil?.experienciaPrevia ?? null,
+    observaciones: perfil?.observaciones ?? null,
+  });
+
   const rawDuration =
     typeof snapshot?.objetivos?.duracionMinutos === "number"
       ? snapshot.objetivos.duracionMinutos
+      : typeof snapshot?.disponibilidad?.duracionMinutosPorSesion === "number"
+      ? snapshot.disponibilidad.duracionMinutosPorSesion
       : typeof perfil?.duracionMinutos === "number"
       ? perfil.duracionMinutos
       : null;
@@ -701,8 +910,20 @@ export function buildProposalPresentation(params: {
     planEnt.niveles || planEnt.nivelesProgresivos || [],
     recommendedLevel,
     assignedSocioLevel,
-    rawDuration
+    rawDuration,
+    compat.escala
   );
+
+  const firstVisibleLevel = allNormalizedLevels[0] || null;
+  const nivelTipoOficial =
+    compat.nivelTipo || firstVisibleLevel?.nivelTipo || null;
+  const nivelOficialLabel = compat.isOfficialThreeLevel
+    ? nivelTipoOficial || compat.displayLabel
+    : compat.displayLabel;
+  const historicalReviewNotice =
+    viewerRole === "trainer" && compat.isHistoricalSixLevel
+      ? compat.reviewNotice
+      : null;
 
   const safety = buildSafetySummary(generacion);
   const fullNutrition = buildNutritionPresentation(planAlim);
@@ -767,6 +988,13 @@ export function buildProposalPresentation(params: {
         frecuenciaSemanal: frecuenciaRaw,
         splitSugerido: cleanString(planEnt?.splitSugerido),
         nivelInicialRecomendado: recommendedLevel,
+        nivelTipoOficial: null,
+        nivelOficialLabel: nivelOficialLabel,
+        escalaNiveles: compat.escala,
+        mesesExperiencia: null,
+        trimestreActual: null,
+        bloqueEspecializacion: null,
+        historicalReviewNotice: null,
         justificacionNivelInicial: null,
         nivelAsignadoSocio: assignedSocioLevel,
         resumenEstrategia: null,
@@ -795,6 +1023,10 @@ export function buildProposalPresentation(params: {
         frecuenciaSemanal: frecuenciaRaw,
         nivelInicialRecomendado: recommendedLevel,
         nivelAsignadoSocio: assignedSocioLevel,
+        nivelOficialLabel: nivelOficialLabel,
+        escalaNiveles: compat.escala,
+        mesesExperiencia: null,
+        historicalReviewNotice: null,
         justificacionNivelInicial: null,
         totalNivelesPlanificados: 0,
         nivelesVisibles: [],
@@ -872,6 +1104,13 @@ export function buildProposalPresentation(params: {
       frecuenciaSemanal: frecuenciaRaw,
       splitSugerido: cleanString(planEnt?.splitSugerido),
       nivelInicialRecomendado: recommendedLevel,
+      nivelTipoOficial,
+      nivelOficialLabel,
+      escalaNiveles: compat.escala,
+      mesesExperiencia: profileMeta.mesesExperiencia,
+      trimestreActual: principalLevel?.trimestre ?? null,
+      bloqueEspecializacion: principalLevel?.bloqueEspecializacion ?? null,
+      historicalReviewNotice,
       justificacionNivelInicial:
         viewerRole === "trainer" ? cleanString(meta?.justificacionNivelInicial) : null,
       nivelAsignadoSocio: assignedSocioLevel,
@@ -895,6 +1134,10 @@ export function buildProposalPresentation(params: {
       frecuenciaSemanal: frecuenciaRaw,
       nivelInicialRecomendado: recommendedLevel,
       nivelAsignadoSocio: assignedSocioLevel,
+      nivelOficialLabel,
+      escalaNiveles: compat.escala,
+      mesesExperiencia: profileMeta.mesesExperiencia,
+      historicalReviewNotice,
       justificacionNivelInicial:
         viewerRole === "trainer" ? cleanString(meta?.justificacionNivelInicial) : null,
       totalNivelesPlanificados: nivelesVisibles.length,
