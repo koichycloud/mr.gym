@@ -319,15 +319,14 @@ export default function ProposalViewerModal({
                         <span className="text-[10px] font-bold uppercase text-primary block">
                           {viewerRole === "trainer"
                             ? header.totalNiveles > 1
-                              ? "Nivel Inicial Recomendado"
+                              ? "Nivel Inicial (Histórico)"
                               : "Nivel Objetivo Vigente"
                             : "Nivel Asignado"}
                         </span>
                         <p className="font-black text-primary mt-0.5 break-words">
-                          Nivel{" "}
-                          {viewerRole === "trainer"
-                            ? header.nivelInicialRecomendado
-                            : header.nivelAsignadoSocio}
+                          {header.nivelOficialLabel}
+                          {header.trimestreActual ? ` • T${header.trimestreActual}` : ""}
+                          {header.bloqueEspecializacion ? ` • ${header.bloqueEspecializacion}` : ""}
                         </p>
                       </div>
 

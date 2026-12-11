@@ -275,6 +275,7 @@ async function runLifecycleSuite() {
         activo: true,
         objetivoPrincipal: "HIPERTROFIA",
         nivel: "INTERMEDIO",
+        tiempoEntrenando: "14 meses",
         diasPorSemana: 3,
         duracionMinutos: 60,
         lesionesReportadas: "Tendinitis hombro derecho",

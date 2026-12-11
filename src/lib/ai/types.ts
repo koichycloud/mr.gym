@@ -1,4 +1,9 @@
 import { PlanningAIInput, PlanningAIOutput } from "../validations";
+import {
+  BloqueEspecializacionAvanzado,
+  NivelOficialTipo,
+  TrimestreOficial,
+} from "../training-methodology";
 
 export type AIPartKind = "training" | "nutrition";
 
@@ -51,7 +56,10 @@ export interface AIProviderResponse {
 }
 
 export interface SplitPlanningPrompts {
-  nivelObjetivoGeneracion: number;
+  nivelObjetivoGeneracion: 1 | 2 | 3;
+  nivelTipoObjetivo: NivelOficialTipo;
+  trimestreObjetivo: TrimestreOficial | null;
+  bloqueEspecializacion: BloqueEspecializacionAvanzado | null;
   training: { systemPrompt: string; userPrompt: string };
   nutrition: { systemPrompt: string; userPrompt: string };
 }
@@ -108,6 +116,7 @@ export interface PlanningEngineResult {
   perfilId?: string;
   socioId?: string;
   nivelObjetivoGeneracion?: number;
+  nivelTipoObjetivo?: NivelOficialTipo;
   output?: PlanningAIOutput;
   requiresHumanReview: boolean;
   banderasAdvertencia: string[];

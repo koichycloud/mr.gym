@@ -435,21 +435,26 @@ export async function aprobarGeneracionIA(input: z.infer<typeof aprobarGeneracio
     }
 
     // 4. Re-validar la estructura del rawOutput con Zod antes de persistir
-    // Compatibilidad histórica: propuestas previas al cambio pueden contener >1 niveles;
-    // las propuestas nuevas requieren estrictamente 1 nivel objetivo vigente y 20+ recetas.
-    const rawLevelsCount = Array.isArray((generacion.rawOutput as any)?.planEntrenamiento?.niveles)
-      ? (generacion.rawOutput as any).planEntrenamiento.niveles.length
-      : 0;
-    const isHistoricalMultiLevel = rawLevelsCount > 1;
-    const zodValidation = isHistoricalMultiLevel
+    // Compatibilidad histórica: propuestas previas (escala 1-6 multi o mono-nivel sin `nivelTipo`)
+    // se validan con el schema histórico sin reinterpretarlas silenciosamente;
+    // las propuestas nuevas requieren metodología oficial de 3 niveles (exactamente 1 nivel con nivelTipo) y 20+ recetas.
+    const rawLevels = Array.isArray((generacion.rawOutput as any)?.planEntrenamiento?.niveles)
+      ? (generacion.rawOutput as any).planEntrenamiento.niveles
+      : [];
+    const isNewThreeLevel =
+      rawLevels.length === 1 &&
+      typeof rawLevels[0]?.nivelTipo === "string" &&
+      ["INICIAL", "INTERMEDIO", "AVANZADO"].includes(rawLevels[0].nivelTipo);
+    const isHistoricalPayload = !isNewThreeLevel;
+    const zodValidation = isHistoricalPayload
       ? historicalPlanningAIOutputSchema.safeParse(generacion.rawOutput)
       : planningAIOutputSchema.safeParse(generacion.rawOutput);
     if (!zodValidation.success) {
       return {
         success: false,
-        error: isHistoricalMultiLevel
+        error: isHistoricalPayload
           ? "El contenido de la propuesta histórica no cumple con el schema de salida requerido (niveles válidos y 20+ recetas)."
-          : "El contenido de la propuesta no cumple con el schema de salida requerido (1 nivel objetivo vigente y 20+ recetas).",
+          : "El contenido de la propuesta no cumple con la estructura de 3 niveles (1 nivel objetivo vigente y 20+ recetas).",
       };
     }
     const output = zodValidation.data;

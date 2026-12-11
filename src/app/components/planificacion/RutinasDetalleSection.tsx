@@ -22,6 +22,10 @@ import {
 } from "@/lib/proposal-presenter";
 import ProposalTrainingSection from "./ProposalTrainingSection";
 import { SafetyAlertBanner } from "./ProposalSafetySection";
+import {
+  inspectHistoricalTrainingPlan,
+  parseProfileMethodologyMeta,
+} from "@/lib/training-methodology";
 
 interface Props {
   socioId: string;
@@ -131,14 +135,18 @@ export default function RutinasDetalleSection({
       return null;
     }
 
-    const assignedLevel = Math.max(1, Math.min(6, Number(data.nivelActual || 1)));
+    const compat = inspectHistoricalTrainingPlan(data);
+    const assignedLevel =
+      compat.nivelActualNumero || Math.max(1, Math.min(6, Number(data.nivelActual || 1)));
     const rawLevels = data.contenido?.niveles || data.contenido?.nivelesProgresivos || [];
     const normalizedLevels = normalizeTrainingLevels(
       rawLevels,
       assignedLevel,
       assignedLevel,
-      data.perfil?.duracionMinutos ?? perfilActivo?.duracionMinutos ?? null
+      data.perfil?.duracionMinutos ?? perfilActivo?.duracionMinutos ?? null,
+      compat.escala
     );
+    const profileMeta = parseProfileMethodologyMeta(perfilActivo || data.perfil || null);
 
     const nivelesVisibles =
       viewerRole === "socio"
@@ -171,6 +179,13 @@ export default function RutinasDetalleSection({
       frecuenciaSemanal: data.frecuenciaSemanal || null,
       nivelInicialRecomendado: assignedLevel,
       nivelAsignadoSocio: assignedLevel,
+      nivelOficialLabel: compat.displayLabel,
+      escalaNiveles: compat.escala,
+      mesesExperiencia: profileMeta.mesesExperiencia,
+      historicalReviewNotice:
+        viewerRole === "trainer" && compat.isHistoricalSixLevel
+          ? compat.reviewNotice
+          : null,
       justificacionNivelInicial:
         viewerRole === "trainer"
           ? `Nivel vigente asignado en el plan activo (v${data.version}).`

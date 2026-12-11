@@ -1,6 +1,7 @@
 import { PlanningAIInput, PlanningAIOutput } from "../validations";
 import { calcularRangoEjerciciosPorDuracion } from "./volume-rules";
 import { CatalogExerciseItem, normalizeExerciseName } from "./catalog-helper";
+import { INACTIVITY_REVIEW_THRESHOLD_MONTHS } from "../training-methodology";
 
 export interface SafetyEvaluationResult {
   requiresHumanReview: boolean;
@@ -49,12 +50,32 @@ export function evaluatePlanningSafety(
     );
   }
 
-  // 5. Inconsistencia entre Nivel y Frecuencia
+  // 5. Inconsistencia entre Nivel, Frecuencia, Inactividad o Capacidad Física
   if (input.objetivos.nivel === "AVANZADO" && input.disponibilidad.diasPorSemana < 3) {
     banderas.push(
       "Discrepancia técnica: Socio con nivel Avanzado pero disponibilidad menor a 3 días semanales. Requiere ajuste de volumen."
     );
   }
+
+  const mesesInactividad = input.objetivos.mesesInactividad;
+  if (
+    input.objetivos.inactividadProlongada ||
+    (typeof mesesInactividad === "number" && mesesInactividad >= INACTIVITY_REVIEW_THRESHOLD_MONTHS)
+  ) {
+    banderas.push(
+      `Inactividad prolongada reportada${typeof mesesInactividad === "number" ? ` (${mesesInactividad} meses sin entrenar)` : ""}: requiere revisión profesional y progresión conservadora antes de aplicar carga o volumen elevado.`
+    );
+  }
+
+  if (input.objetivos.requiereRevisionClasificacion) {
+    banderas.push(
+      "Revisión de clasificación solicitada: verificar compatibilidad entre experiencia cronológica declarada, capacidad física actual y método seleccionado."
+    );
+  }
+
+  const hasLowCapacity =
+    String(input.entrenamiento.capacidadCardiovascular || "").toUpperCase() === "BAJA" ||
+    String(input.entrenamiento.capacidadFuerza || "").toUpperCase() === "BAJA";
 
   // 6. Auditoría Defensiva de Volumen de Ejercicios por Duración de Sesión (FASE B1)
   if (output && output.planEntrenamiento?.niveles) {
@@ -80,6 +101,61 @@ export function evaluatePlanningSafety(
             `Posible ejercicio duplicado detectado en Nivel ${nivel.numeroNivel} (${sesion.nombre}).`
           );
         }
+
+        // Auditoría metodológica de tolerancia / intensidad (GVT, métodos densos, RPE)
+        const usesGvtInSession =
+          (sesion.agrupacionesMetodologicas || []).some(
+            (a: any) => a.sistemaEntrenamiento === "GVT_10X10"
+          ) ||
+          (sesion.ejercicios || []).some(
+            (e: any) => e.sistemaEntrenamiento === "GVT_10X10"
+          );
+        if (
+          usesGvtInSession &&
+          (Boolean(lesiones) || hasLowCapacity || Boolean(input.objetivos.inactividadProlongada))
+        ) {
+          banderas.push(
+            `Riesgo de sobrevolumen (GVT 10x10) en ${sesion.nombre}: el socio presenta restricciones físicas, capacidad baja o inactividad reciente; se recomienda variante conservadora y revisión explícita.`
+          );
+        }
+
+        const usesDenseAdvanced =
+          (sesion.agrupacionesMetodologicas || []).some((a: any) =>
+            ["SUPERSERIE", "SERIE_COMPUESTA", "SERIE_GIGANTE"].includes(
+              a.sistemaEntrenamiento
+            )
+          ) ||
+          (sesion.ejercicios || []).some((e: any) =>
+            ["SUPERSERIE", "SERIE_COMPUESTA", "SERIE_GIGANTE"].includes(
+              e.sistemaEntrenamiento
+            )
+          );
+        if (
+          usesDenseAdvanced &&
+          (hasLowCapacity || Boolean(input.objetivos.inactividadProlongada))
+        ) {
+          banderas.push(
+            `Alta densidad metabólica en ${sesion.nombre}: validar tolerancia y recuperación por inactividad o capacidad física reducida.`
+          );
+        }
+
+        const maxRpeInSession = Math.max(
+          0,
+          ...(sesion.ejercicios || []).map((e: any) =>
+            typeof e.rpe === "number" ? e.rpe : 0
+          )
+        );
+        if (maxRpeInSession >= 9.5) {
+          banderas.push(
+            `Intensidad máxima detectada (RPE >= 9.5) en ${sesion.nombre}: evitar prescripción sistemática al fallo muscular sin autorización directa del entrenador.`
+          );
+        }
+      }
+
+      if ((nivel as any).metodologiaAdaptadaPorSeguridad) {
+        banderas.push(
+          `Metodología adaptada a variante conservadora por seguridad${(nivel as any).motivoAdaptacionSeguridad ? `: ${(nivel as any).motivoAdaptacionSeguridad}` : "."}`
+        );
       }
     }
   }

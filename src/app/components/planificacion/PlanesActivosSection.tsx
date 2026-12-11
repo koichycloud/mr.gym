@@ -30,6 +30,7 @@ import {
 } from "@/app/actions/planes-export";
 
 import type { ProposalViewerRole } from "@/lib/proposal-presenter";
+import { inspectHistoricalTrainingPlan } from "@/lib/training-methodology";
 
 interface Props {
   socioId: string;
@@ -143,7 +144,11 @@ export default function PlanesActivosSection({
   };
 
   if (!activeEntr && !activeAlim && allEntr.length === 0 && allAlim.length === 0) {
-    return (
+    const activeEntrCompat = activeEntr
+    ? inspectHistoricalTrainingPlan(activeEntr)
+    : null;
+
+  return (
       <div className="space-y-4">
         <MedidasFisicasSummaryCard socioId={socioId} ultimaMedida={ultimaMedida} />
         <div className="bg-base-100 rounded-2xl border border-base-200 p-6 text-center shadow-sm">
@@ -158,6 +163,10 @@ export default function PlanesActivosSection({
       </div>
     );
   }
+
+  const activeEntrCompat = activeEntr
+    ? inspectHistoricalTrainingPlan(activeEntr)
+    : null;
 
   return (
     <div className="space-y-4">
@@ -270,9 +279,11 @@ export default function PlanesActivosSection({
                   </div>
                   <div>
                     <span className="opacity-60 block">
-                      {viewerRole === "trainer" ? "Nivel Actual (1-6):" : "Nivel Asignado:"}
+                      {viewerRole === "trainer" ? "Nivel Vigente:" : "Nivel Asignado:"}
                     </span>
-                    <strong className="text-primary font-bold">Nivel {activeEntr.nivelActual || 1}</strong>
+                    <strong className="text-primary font-bold">
+                      {activeEntrCompat?.displayLabel || `Nivel ${activeEntr.nivelActual || 1}`}
+                    </strong>
                   </div>
                   <div>
                     <span className="opacity-60 block">Vigencia desde:</span>
@@ -315,7 +326,7 @@ export default function PlanesActivosSection({
                     className="btn btn-outline btn-primary btn-xs min-h-[36px] flex-1 gap-1 text-[11px] rounded-xl"
                   >
                     <Layers className="w-3.5 h-3.5" />
-                    Cambiar Nivel ({activeEntr.nivelActual})
+                    Cambiar Nivel ({activeEntrCompat?.nivelTipo || `N${activeEntr.nivelActual}`})
                   </button>
                 )}
                 <button
@@ -510,7 +521,9 @@ export default function PlanesActivosSection({
                         <span className={`badge badge-xs ${p.activo ? "badge-success text-white" : "badge-neutral"}`}>
                           {p.activo ? "ACTIVO" : "ARCHIVADO"}
                         </span>
-                        <span className="text-[10px] font-mono opacity-60">Nivel {p.nivelActual || 1}</span>
+                        <span className="text-[10px] font-mono opacity-60">
+                          {inspectHistoricalTrainingPlan(p).displayLabel}
+                        </span>
                       </div>
                       <span className="text-[11px] opacity-70 block mt-0.5">
                         {p.fechaInicio ? format(new Date(p.fechaInicio), "dd/MM/yyyy") : ""}
@@ -572,6 +585,7 @@ export default function PlanesActivosSection({
         <LevelChangeModal
           planId={activeEntr.id}
           nivelActual={activeEntr.nivelActual || 1}
+          planContenido={activeEntr.contenido}
           socioNombre={socioNombre}
           isOpen={levelModalOpen}
           onClose={() => setLevelModalOpen(false)}

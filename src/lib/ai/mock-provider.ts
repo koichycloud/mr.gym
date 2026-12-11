@@ -1,8 +1,23 @@
 import { PlanningAIInput, PlanningAIOutput } from "../validations";
 import { AIPlanningProvider, AIProviderResponse } from "./types";
 import { calcularRangoEjerciciosPorDuracion } from "./volume-rules";
-import { getActiveExerciseCatalog, normalizeExerciseName, CatalogExerciseItem } from "./catalog-helper";
-import { resolveTargetLevelFromInput } from "./target-level";
+import {
+  getActiveExerciseCatalog,
+  normalizeExerciseName,
+  CatalogExerciseItem,
+} from "./catalog-helper";
+import { resolveTargetMethodologyFromInput } from "./target-level";
+import {
+  AVANZADO_BLOQUES,
+  BloqueEspecializacionAvanzado,
+  INICIAL_TRIMESTRES,
+  INTERMEDIO_TRIMESTRES,
+  NivelOficialTipo,
+  numeroToLevelTipo,
+  SistemaEntrenamientoTipo,
+  THREE_LEVEL_DEFINITIONS,
+  TrimestreOficial,
+} from "../training-methodology";
 
 export type MockProviderBehavior =
   | "VALID"
@@ -16,69 +31,28 @@ export type MockProviderBehavior =
   | "SIMULATED_ERROR"
   | "SIMULATED_TIMEOUT";
 
-// Catálogos base de ejercicios mock estructurados por temática con nombres canónicos del catálogo de 100
-const POOL_TORSO_EMPUJE = [
-  {
+const MOCK_EXERCISES = {
+  pressBanca: {
     nombre: "Press de Banca Plano con Barra",
     grupoMuscular: "PECHO",
     series: 4,
     repeticiones: "8-10",
     descansoSegundos: 90,
     tempo: "3-0-1-0",
-    rpe: 8,
+    rpe: 7.5,
     instrucciones: "Pies firmes en el suelo, retracción escapular y trayectoria controlada.",
   },
-  {
-    nombre: "Press Militar Sentado con Mancuernas",
-    grupoMuscular: "HOMBROS",
-    series: 3,
-    repeticiones: "10-12",
-    descansoSegundos: 75,
-    tempo: "2-0-1-0",
-    rpe: 7.5,
-    instrucciones: "Posición sentada con respaldo, codos en plano escapular.",
-  },
-  {
+  pressInclinado: {
     nombre: "Press Inclinado con Mancuernas",
     grupoMuscular: "PECHO",
     series: 3,
     repeticiones: "10-12",
     descansoSegundos: 75,
     tempo: "2-0-1-0",
-    rpe: 8,
-    instrucciones: "Banca a 30 grados, control en la fase excéntrica y empuje vertical.",
+    rpe: 7.5,
+    instrucciones: "Banco a 30 grados, control en la fase excéntrica.",
   },
-  {
-    nombre: "Elevaciones Laterales con Mancuernas",
-    grupoMuscular: "HOMBROS",
-    series: 4,
-    repeticiones: "12-15",
-    descansoSegundos: 60,
-    tempo: "2-0-1-1",
-    rpe: 8,
-    instrucciones: "Elevación hasta la altura de hombros sin balanceo del torso.",
-  },
-  {
-    nombre: "Fondos en Paralelas para Tríceps (Dips)",
-    grupoMuscular: "BRAZOS",
-    series: 3,
-    repeticiones: "8-12",
-    descansoSegundos: 75,
-    tempo: "2-0-1-0",
-    rpe: 8,
-    instrucciones: "Ligera inclinación del torso, descenso controlado a 90 grados.",
-  },
-  {
-    nombre: "Extensiones de Tríceps en Polea Alta con Cuerda (Pushdown)",
-    grupoMuscular: "BRAZOS",
-    series: 3,
-    repeticiones: "12-15",
-    descansoSegundos: 60,
-    tempo: "2-0-1-1",
-    rpe: 8,
-    instrucciones: "Codos pegados al cuerpo, bloqueo y extensión completa.",
-  },
-  {
+  aperturasPecho: {
     nombre: "Aperturas con Mancuernas en Banco Plano",
     grupoMuscular: "PECHO",
     series: 3,
@@ -86,165 +60,9 @@ const POOL_TORSO_EMPUJE = [
     descansoSegundos: 60,
     tempo: "3-0-1-0",
     rpe: 7.5,
-    instrucciones: "Apertura amplia con codos semiflexionados, sintiendo estiramiento.",
+    instrucciones: "Codos semiflexionados con control del estiramiento pectoral.",
   },
-  {
-    nombre: "Press Francés con Barra EZ en Banco Plano (Skull Crushers)",
-    grupoMuscular: "BRAZOS",
-    series: 3,
-    repeticiones: "10-12",
-    descansoSegundos: 60,
-    tempo: "2-1-1-0",
-    rpe: 8,
-    instrucciones: "Brazos perpendiculares, flexión únicamente de los codos.",
-  },
-  {
-    nombre: "Plancha Abdominal Frontal Isométrica (Plank)",
-    grupoMuscular: "CORE",
-    series: 3,
-    repeticiones: "45-60s",
-    descansoSegundos: 45,
-    tempo: "Isométrico",
-    rpe: 8,
-    instrucciones: "Alineación neutra de columna, activación de transverso y glúteos.",
-  },
-  {
-    nombre: "Crunch en Polea Alta con Cuerda (Cable Crunch)",
-    grupoMuscular: "CORE",
-    series: 3,
-    repeticiones: "15-20",
-    descansoSegundos: 45,
-    tempo: "2-0-1-1",
-    rpe: 7.5,
-    instrucciones: "Flexión espinal activa contrayendo la pared abdominal.",
-  },
-];
-
-const POOL_PIERNA_TRACCION = [
-  {
-    nombre: "Sentadilla Trasera con Barra (Back Squat)",
-    grupoMuscular: "PIERNAS",
-    series: 4,
-    repeticiones: "8-10",
-    descansoSegundos: 120,
-    tempo: "3-1-1-0",
-    rpe: 8,
-    instrucciones: "Descenso controlado rompiendo paralelo con columna neutra.",
-  },
-  {
-    nombre: "Peso Muerto Rumano con Barra (RDL)",
-    grupoMuscular: "PIERNAS",
-    series: 4,
-    repeticiones: "10-12",
-    descansoSegundos: 90,
-    tempo: "3-0-1-0",
-    rpe: 8,
-    instrucciones: "Bisagra de cadera manteniendo ligera flexión de rodilla.",
-  },
-  {
-    nombre: "Jalón al Pecho en Polea (Lat Pulldown)",
-    grupoMuscular: "ESPALDA",
-    series: 4,
-    repeticiones: "10-12",
-    descansoSegundos: 75,
-    tempo: "2-0-1-1",
-    rpe: 8,
-    instrucciones: "Tracción hacia la parte superior del pecho con retracción escapular.",
-  },
-  {
-    nombre: "Remo con Barra Inclinado (Bent-Over Row)",
-    grupoMuscular: "ESPALDA",
-    series: 4,
-    repeticiones: "8-10",
-    descansoSegundos: 90,
-    tempo: "2-0-1-0",
-    rpe: 8,
-    instrucciones: "Torso a 45 grados, tirón hacia la cadera manteniendo columna neutra.",
-  },
-  {
-    nombre: "Prensa de Piernas Inclinada a 45° (Leg Press)",
-    grupoMuscular: "PIERNAS",
-    series: 4,
-    repeticiones: "10-12",
-    descansoSegundos: 90,
-    tempo: "3-0-1-0",
-    rpe: 8.5,
-    instrucciones: "Pies a la anchura de hombros, rango completo sin bloquear rodillas.",
-  },
-  {
-    nombre: "Curl de Bíceps con Barra de Pie",
-    grupoMuscular: "BRAZOS",
-    series: 3,
-    repeticiones: "10-12",
-    descansoSegundos: 60,
-    tempo: "2-0-1-1",
-    rpe: 8,
-    instrucciones: "Sin balanceo de torso, flexión pura de codos con agarre supino.",
-  },
-  {
-    nombre: "Curl Femoral Tumbado en Máquina (Lying Leg Curl)",
-    grupoMuscular: "PIERNAS",
-    series: 3,
-    repeticiones: "12-15",
-    descansoSegundos: 60,
-    tempo: "2-0-1-1",
-    rpe: 8,
-    instrucciones: "Cadera pegada al banco, contracción máxima y descenso controlado.",
-  },
-  {
-    nombre: "Elevación de Talones de Pie en Máquina (Calf Raises)",
-    grupoMuscular: "PIERNAS",
-    series: 4,
-    repeticiones: "15-20",
-    descansoSegundos: 45,
-    tempo: "2-1-1-1",
-    rpe: 8.5,
-    instrucciones: "Rango completo con pausa de 1 segundo en máxima contracción.",
-  },
-  {
-    nombre: "Face Pull en Polea Alta",
-    grupoMuscular: "HOMBROS",
-    series: 3,
-    repeticiones: "15-20",
-    descansoSegundos: 45,
-    tempo: "2-0-1-1",
-    rpe: 7.5,
-    instrucciones: "Tracción hacia los ojos con rotación externa de hombros.",
-  },
-  {
-    nombre: "Hip Thrust con Barra en Banco",
-    grupoMuscular: "PIERNAS",
-    series: 4,
-    repeticiones: "10-12",
-    descansoSegundos: 90,
-    tempo: "2-0-1-2",
-    rpe: 8.5,
-    instrucciones: "Empuje de cadera con bloqueo glúteo y pausa arriba.",
-  },
-];
-
-const POOL_FULLBODY_FUNCIONAL = [
-  {
-    nombre: "Sentadilla Goblet con Mancuerna o Kettlebell",
-    grupoMuscular: "PIERNAS",
-    series: 4,
-    repeticiones: "10-12",
-    descansoSegundos: 75,
-    tempo: "3-0-1-0",
-    rpe: 8,
-    instrucciones: "Mancuerna pegada al pecho, codos dentro de rodillas en descenso.",
-  },
-  {
-    nombre: "Press de Pecho en Máquina Convergente (Chest Press Machine)",
-    grupoMuscular: "PECHO",
-    series: 4,
-    repeticiones: "10-12",
-    descansoSegundos: 75,
-    tempo: "2-0-1-0",
-    rpe: 8,
-    instrucciones: "Recorrido amplio y control en la porción inferior del movimiento.",
-  },
-  {
+  remoPolea: {
     nombre: "Remo Sentado en Polea Baja (Seated Cable Row)",
     grupoMuscular: "ESPALDA",
     series: 4,
@@ -252,39 +70,49 @@ const POOL_FULLBODY_FUNCIONAL = [
     descansoSegundos: 75,
     tempo: "2-0-1-1",
     rpe: 8,
-    instrucciones: "Pecho erguido, tracción hacia el abdomen bajo con pausa.",
+    instrucciones: "Pecho erguido y retracción escapular controlada.",
   },
-  {
-    nombre: "Zancadas / Desplantes Caminando (Walking Lunges)",
-    grupoMuscular: "PIERNAS",
-    series: 3,
-    repeticiones: "12 pasos/lado",
-    descansoSegundos: 60,
+  jalonPecho: {
+    nombre: "Jalón al Pecho en Polea (Lat Pulldown)",
+    grupoMuscular: "ESPALDA",
+    series: 4,
+    repeticiones: "10-12",
+    descansoSegundos: 75,
+    tempo: "2-0-1-1",
+    rpe: 7.5,
+    instrucciones: "Tracción controlada hacia la parte superior del pecho.",
+  },
+  remoBarra: {
+    nombre: "Remo con Barra Inclinado (Bent-Over Row)",
+    grupoMuscular: "ESPALDA",
+    series: 4,
+    repeticiones: "8-10",
+    descansoSegundos: 90,
     tempo: "2-0-1-0",
     rpe: 8,
-    instrucciones: "Paso amplio manteniendo el torso erguido y rodilla posterior a 90°.",
+    instrucciones: "Columna neutra, tracción firme hacia la cadera.",
   },
-  {
-    nombre: "Elevaciones Laterales en Polea Baja",
+  pressMilitar: {
+    nombre: "Press Militar Sentado con Mancuernas",
+    grupoMuscular: "HOMBROS",
+    series: 3,
+    repeticiones: "10-12",
+    descansoSegundos: 75,
+    tempo: "2-0-1-0",
+    rpe: 7.5,
+    instrucciones: "Codos ligeramente adelantados en plano escapular.",
+  },
+  elevacionesLaterales: {
+    nombre: "Elevaciones Laterales con Mancuernas",
     grupoMuscular: "HOMBROS",
     series: 3,
     repeticiones: "12-15",
-    descansoSegundos: 45,
+    descansoSegundos: 60,
     tempo: "2-0-1-1",
-    rpe: 8,
-    instrucciones: "Tensión continua en todo el recorrido con altura al hombro.",
+    rpe: 7.5,
+    instrucciones: "Elevación controlada sin balanceo de tronco.",
   },
-  {
-    nombre: "Hip Thrust con Barra en Banco",
-    grupoMuscular: "PIERNAS",
-    series: 4,
-    repeticiones: "10-12",
-    descansoSegundos: 90,
-    tempo: "2-0-1-2",
-    rpe: 8.5,
-    instrucciones: "Empuje de cadera con bloqueo glúteo y pausa arriba.",
-  },
-  {
+  facePull: {
     nombre: "Face Pull en Polea Alta",
     grupoMuscular: "HOMBROS",
     series: 3,
@@ -292,39 +120,119 @@ const POOL_FULLBODY_FUNCIONAL = [
     descansoSegundos: 45,
     tempo: "2-0-1-1",
     rpe: 7.5,
-    instrucciones: "Tracción hacia los ojos con rotación externa de hombros.",
+    instrucciones: "Rotación externa controlada hacia la línea ocular.",
   },
-  {
+  sentadillaTrasera: {
+    nombre: "Sentadilla Trasera con Barra (Back Squat)",
+    grupoMuscular: "PIERNAS",
+    series: 4,
+    repeticiones: "8-10",
+    descansoSegundos: 120,
+    tempo: "3-1-1-0",
+    rpe: 8,
+    instrucciones: "Columna neutra y control estable de rodillas y cadera.",
+  },
+  prensaPiernas: {
+    nombre: "Prensa de Piernas Inclinada a 45° (Leg Press)",
+    grupoMuscular: "PIERNAS",
+    series: 4,
+    repeticiones: "10-12",
+    descansoSegundos: 90,
+    tempo: "3-0-1-0",
+    rpe: 8,
+    instrucciones: "Descenso controlado sin despegar la zona lumbar.",
+  },
+  legExtension: {
     nombre: "Extensiones de Cuádriceps en Máquina (Leg Extension)",
     grupoMuscular: "PIERNAS",
     series: 3,
     repeticiones: "12-15",
     descansoSegundos: 60,
     tempo: "2-0-1-1",
-    rpe: 8,
-    instrucciones: "Pausa de 1 segundo en máxima contracción antes de bajar.",
+    rpe: 7.5,
+    instrucciones: "Pausa breve en extensión completa.",
   },
-  {
-    nombre: "Elevación de Pelvis en Suelo (Reverse Crunch / Elevación Inversa)",
-    grupoMuscular: "CORE",
+  pesoMuertoRumano: {
+    nombre: "Peso Muerto Rumano con Barra (RDL)",
+    grupoMuscular: "PIERNAS",
+    series: 4,
+    repeticiones: "10-12",
+    descansoSegundos: 90,
+    tempo: "3-0-1-0",
+    rpe: 8,
+    instrucciones: "Bisagra de cadera controlada manteniendo espalda neutra.",
+  },
+  legCurl: {
+    nombre: "Curl Femoral Tumbado en Máquina (Lying Leg Curl)",
+    grupoMuscular: "PIERNAS",
     series: 3,
     repeticiones: "12-15",
-    descansoSegundos: 45,
-    tempo: "2-0-1-0",
-    rpe: 8,
-    instrucciones: "Elevación controlada de pelvis sin balanceo.",
+    descansoSegundos: 60,
+    tempo: "2-0-1-1",
+    rpe: 7.5,
+    instrucciones: "Cadera estable sobre el banco durante todo el recorrido.",
   },
-  {
-    nombre: "Thruster con Mancuernas o Barra (Sentadilla con Empuje)",
-    grupoMuscular: "CUERPO_COMPLETO",
+  curlBiceps: {
+    nombre: "Curl de Bíceps con Barra de Pie",
+    grupoMuscular: "BRAZOS",
     series: 3,
     repeticiones: "10-12",
     descansoSegundos: 60,
-    tempo: "Continuo",
-    rpe: 8,
-    instrucciones: "Sentadilla profunda seguida de empuje vertical fluido.",
+    tempo: "2-0-1-1",
+    rpe: 7.5,
+    instrucciones: "Codos estables pegados al torso.",
   },
-];
+  pushdownTriceps: {
+    nombre: "Extensiones de Tríceps en Polea Alta con Cuerda (Pushdown)",
+    grupoMuscular: "BRAZOS",
+    series: 3,
+    repeticiones: "12-15",
+    descansoSegundos: 60,
+    tempo: "2-0-1-1",
+    rpe: 7.5,
+    instrucciones: "Extensión completa de codo sin desplazar hombros.",
+  },
+  plancha: {
+    nombre: "Plancha Abdominal Frontal Isométrica (Plank)",
+    grupoMuscular: "CORE",
+    series: 3,
+    repeticiones: "45s",
+    descansoSegundos: 45,
+    tempo: "Isométrico",
+    rpe: 7,
+    instrucciones: "Alineación neutra de columna con activación abdominal.",
+  },
+  crunchPolea: {
+    nombre: "Crunch en Polea Alta con Cuerda (Cable Crunch)",
+    grupoMuscular: "CORE",
+    series: 3,
+    repeticiones: "15",
+    descansoSegundos: 45,
+    tempo: "2-0-1-1",
+    rpe: 7.5,
+    instrucciones: "Flexión torácica controlada manteniendo cadera fija.",
+  },
+  zancadas: {
+    nombre: "Zancadas / Desplantes Caminando (Walking Lunges)",
+    grupoMuscular: "PIERNAS",
+    series: 3,
+    repeticiones: "10/lado",
+    descansoSegundos: 60,
+    tempo: "2-0-1-0",
+    rpe: 7.5,
+    instrucciones: "Estabilidad de tronco y rodilla alineada.",
+  },
+  hipThrust: {
+    nombre: "Hip Thrust con Barra en Banco",
+    grupoMuscular: "PIERNAS",
+    series: 3,
+    repeticiones: "10-12",
+    descansoSegundos: 90,
+    tempo: "2-0-1-1",
+    rpe: 8,
+    instrucciones: "Empuje de cadera controlado sin hiperextensión lumbar.",
+  },
+};
 
 export class MockAIPlanningProvider implements AIPlanningProvider {
   public name = "MockAIPlanningProvider";
@@ -342,11 +250,10 @@ export class MockAIPlanningProvider implements AIPlanningProvider {
 
   public async generateStructuredPlan(
     input: PlanningAIInput,
-    prompt: { systemPrompt: string; userPrompt: string }
+    _prompt: { systemPrompt: string; userPrompt: string }
   ): Promise<AIProviderResponse> {
     const startTime = Date.now();
 
-    // Simulación de latencia
     if (this.delayMs > 0) {
       await new Promise((resolve) => setTimeout(resolve, this.delayMs));
     }
@@ -384,7 +291,6 @@ export class MockAIPlanningProvider implements AIPlanningProvider {
       };
     }
 
-    // Cargar catálogo de ejercicios activos de la BD para asociar UUIDs reales
     let activeCatalog: CatalogExerciseItem[] = [];
     try {
       activeCatalog = await getActiveExerciseCatalog();
@@ -407,78 +313,517 @@ export class MockAIPlanningProvider implements AIPlanningProvider {
       };
     };
 
-    // Calcular volumen oficial dinámico según duración de sesión del socio
     const duracionSesionMinutos = input?.disponibilidad?.duracionMinutosPorSesion || 60;
     const rangoVolumen = calcularRangoEjerciciosPorDuracion(duracionSesionMinutos);
     const cantidadEjerciciosObjetivo = rangoVolumen.sugerido;
 
-    const nivelObjetivo = resolveTargetLevelFromInput(input);
+    const targetMeta = resolveTargetMethodologyFromInput(input);
     const diasPorSemana = Math.max(1, Math.min(7, input?.disponibilidad?.diasPorSemana || 3));
-    const defaultWeekDays = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
-    const diasPreferidos = Array.isArray(input?.disponibilidad?.diasPreferidos) && input.disponibilidad.diasPreferidos.length > 0
-      ? input.disponibilidad.diasPreferidos
-      : defaultWeekDays;
-
-    const pools = [POOL_TORSO_EMPUJE, POOL_PIERNA_TRACCION, POOL_FULLBODY_FUNCIONAL];
-    const focusNames = [
-      "Torso y Empuje",
-      "Pierna y Tracción",
-      "Full Body Funcional",
-      "Fuerza e Hipertrofia Superior",
-      "Tren Inferior y Core",
-      "Acondicionamiento Mixto",
-      "Movilidad y Control Motor",
+    const defaultWeekDays = [
+      "LUNES",
+      "MARTES",
+      "MIERCOLES",
+      "JUEVES",
+      "VIERNES",
+      "SABADO",
+      "DOMINGO",
     ];
+    const diasPreferidos =
+      Array.isArray(input?.disponibilidad?.diasPreferidos) &&
+      input.disponibilidad.diasPreferidos.length > 0
+        ? input.disponibilidad.diasPreferidos
+        : defaultWeekDays;
 
-    const buildLevelEntry = (levelNum: number) => {
+    const buildLevelForTipo = (
+      nivelNum: 1 | 2 | 3,
+      trimestreOverride?: TrimestreOficial | null,
+      bloqueOverride?: BloqueEspecializacionAvanzado | null
+    ) => {
+      const nivelTipo = numeroToLevelTipo(nivelNum) as NivelOficialTipo;
+      const def = THREE_LEVEL_DEFINITIONS[nivelTipo];
       const usedDays = new Set<string>();
+      const conservative = targetMeta.usarVarianteConservadora;
+      const sistemasUsados = new Set<SistemaEntrenamientoTipo>();
+
+      const fillUpToTarget = (baseList: any[], extrasPool: any[]) => {
+        const result = [...baseList];
+        const usedNames = new Set(result.map((e) => normalizeExerciseName(e.nombre)));
+        for (const candidate of extrasPool) {
+          if (result.length >= cantidadEjerciciosObjetivo) break;
+          const mapped = mapWithCatalog(candidate);
+          const norm = normalizeExerciseName(mapped.nombre);
+          if (!usedNames.has(norm)) {
+            usedNames.add(norm);
+            result.push(mapped);
+          }
+        }
+        return result.slice(0, rangoVolumen.max);
+      };
+
+      const fillerPool = [
+        MOCK_EXERCISES.prensaPiernas,
+        MOCK_EXERCISES.jalonPecho,
+        MOCK_EXERCISES.pressInclinado,
+        MOCK_EXERCISES.zancadas,
+        MOCK_EXERCISES.hipThrust,
+        MOCK_EXERCISES.elevacionesLaterales,
+        MOCK_EXERCISES.plancha,
+        MOCK_EXERCISES.crunchPolea,
+        MOCK_EXERCISES.pesoMuertoRumano,
+        MOCK_EXERCISES.remoBarra,
+      ];
+
+      const effectiveTrimestre: TrimestreOficial | null =
+        nivelTipo === "AVANZADO"
+          ? null
+          : trimestreOverride || targetMeta.trimestreObjetivo || 1;
+      const effectiveBloque: BloqueEspecializacionAvanzado | null =
+        nivelTipo === "AVANZADO"
+          ? bloqueOverride || targetMeta.bloqueEspecializacion || "DESARROLLO"
+          : null;
+
       const sesiones = Array.from({ length: diasPorSemana }).map((_, sIdx) => {
-        const pool = pools[sIdx % pools.length];
-        const baseDia = diasPreferidos[sIdx] || defaultWeekDays[sIdx % defaultWeekDays.length];
+        const baseDia =
+          diasPreferidos[sIdx] || defaultWeekDays[sIdx % defaultWeekDays.length];
         const dia = usedDays.has(baseDia) ? `Día ${sIdx + 1}` : baseDia;
         usedDays.add(dia);
 
-        const ejercicios = pool.slice(0, cantidadEjerciciosObjetivo).map((ej) =>
-          mapWithCatalog({
-            ...ej,
-            series: levelNum >= 4 ? Math.min(ej.series + 1, 6) : ej.series,
-          })
-        );
+        let ejercicios: any[] = [];
+        const agrupacionesMetodologicas: any[] = [];
+        let nombreSesion = `Sesión ${sIdx + 1}`;
+
+        if (nivelTipo === "INICIAL") {
+          nombreSesion = `Sesión ${sIdx + 1} - Base y Técnica (T${effectiveTrimestre})`;
+          const ascSets = [
+            {
+              numeroSerie: 1,
+              repeticiones: "15",
+              cargaRelativa: "Ligera (adaptación técnica)",
+              ordenCarga: 1,
+              descansoSegundos: 60,
+              intensidadRpe: 6,
+            },
+            {
+              numeroSerie: 2,
+              repeticiones: "12",
+              cargaRelativa: "Moderada controlada",
+              ordenCarga: 2,
+              descansoSegundos: 75,
+              intensidadRpe: 6.5,
+            },
+            {
+              numeroSerie: 3,
+              repeticiones: "10",
+              cargaRelativa: "Media-alta controlada",
+              ordenCarga: 3,
+              descansoSegundos: 75,
+              intensidadRpe: 7,
+            },
+          ];
+          const descSets = [
+            {
+              numeroSerie: 1,
+              repeticiones: "10",
+              cargaRelativa: "Media-alta controlada",
+              ordenCarga: 3,
+              descansoSegundos: 75,
+              intensidadRpe: 7,
+            },
+            {
+              numeroSerie: 2,
+              repeticiones: "12",
+              cargaRelativa: "Moderada fluida",
+              ordenCarga: 2,
+              descansoSegundos: 60,
+              intensidadRpe: 6.5,
+            },
+            {
+              numeroSerie: 3,
+              repeticiones: "15",
+              cargaRelativa: "Ligera (control técnico)",
+              ordenCarga: 1,
+              descansoSegundos: 60,
+              intensidadRpe: 6,
+            },
+          ];
+
+          const primaryAsc = mapWithCatalog({
+            ...(sIdx % 2 === 0 ? MOCK_EXERCISES.prensaPiernas : MOCK_EXERCISES.pressBanca),
+            series: 3,
+            repeticiones: "15-12-10",
+            rpe: 7,
+            sistemaEntrenamiento: "PIRAMIDAL_ASCENDENTE",
+            grupoMetodoId: "PIR-ASC-1",
+            indicacionMetodo: "Incremento gradual de carga manteniendo técnica limpia.",
+            seriesProgresion: ascSets,
+          });
+          const secondaryDesc = mapWithCatalog({
+            ...(sIdx % 2 === 0 ? MOCK_EXERCISES.remoPolea : MOCK_EXERCISES.legExtension),
+            series: 3,
+            repeticiones: "10-12-15",
+            rpe: 6.5,
+            sistemaEntrenamiento: "PIRAMIDAL_DESCENDENTE",
+            grupoMetodoId: "PIR-DESC-1",
+            indicacionMetodo: "Descarga progresiva priorizando ritmo y postura.",
+            seriesProgresion: descSets,
+          });
+
+          sistemasUsados.add("PIRAMIDAL_ASCENDENTE");
+          sistemasUsados.add("PIRAMIDAL_DESCENDENTE");
+
+          agrupacionesMetodologicas.push(
+            {
+              grupoId: "PIR-ASC-1",
+              sistemaEntrenamiento: "PIRAMIDAL_ASCENDENTE",
+              grupoMuscularObjetivo: primaryAsc.grupoMuscular,
+              rondasOSets: 3,
+              descansoEntreRondasSegundos: 75,
+              indicacionesTecnicas: "Subir carga gradualmente reduciendo repeticiones con técnica estable.",
+              ejerciciosGrupo: [
+                {
+                  ejercicioId: primaryAsc.ejercicioId,
+                  nombre: primaryAsc.nombre,
+                  orden: 1,
+                  rol: "PIRAMIDE",
+                },
+              ],
+            },
+            {
+              grupoId: "PIR-DESC-1",
+              sistemaEntrenamiento: "PIRAMIDAL_DESCENDENTE",
+              grupoMuscularObjetivo: secondaryDesc.grupoMuscular,
+              rondasOSets: 3,
+              descansoEntreRondasSegundos: 60,
+              indicacionesTecnicas: "Reducir carga gradualmente manteniendo calidad técnica.",
+              ejerciciosGrupo: [
+                {
+                  ejercicioId: secondaryDesc.ejercicioId,
+                  nombre: secondaryDesc.nombre,
+                  orden: 1,
+                  rol: "PIRAMIDE",
+                },
+              ],
+            }
+          );
+
+          ejercicios = fillUpToTarget([primaryAsc, secondaryDesc], fillerPool);
+        } else if (nivelTipo === "INTERMEDIO") {
+          const isGvtTrimestre =
+            (effectiveTrimestre === 3 || effectiveTrimestre === 4) &&
+            !conservative &&
+            sIdx === 0;
+
+          if (isGvtTrimestre) {
+            nombreSesion = `Sesión ${sIdx + 1} - Especialización GVT Selectiva (T${effectiveTrimestre})`;
+            const gvtMain = mapWithCatalog({
+              ...MOCK_EXERCISES.pressBanca,
+              series: 10,
+              repeticiones: "10",
+              descansoSegundos: 75,
+              rpe: 7.5,
+              sistemaEntrenamiento: "GVT_10X10",
+              grupoMetodoId: "GVT-1",
+              esTrabajoComplementario: false,
+              indicacionMetodo: "Protocolo selectivo 10x10 con carga conservadora controlada.",
+            });
+            const comp1 = mapWithCatalog({
+              ...MOCK_EXERCISES.remoPolea,
+              series: 3,
+              esTrabajoComplementario: true,
+            });
+            const comp2 = mapWithCatalog({
+              ...MOCK_EXERCISES.elevacionesLaterales,
+              series: 3,
+              esTrabajoComplementario: true,
+            });
+            const comp3 = mapWithCatalog({
+              ...MOCK_EXERCISES.curlBiceps,
+              series: 3,
+              esTrabajoComplementario: true,
+            });
+
+            sistemasUsados.add("GVT_10X10");
+            agrupacionesMetodologicas.push({
+              grupoId: "GVT-1",
+              sistemaEntrenamiento: "GVT_10X10",
+              grupoMuscularObjetivo: gvtMain.grupoMuscular,
+              rondasOSets: 10,
+              descansoEntreRondasSegundos: 75,
+              protocolo: "10x10",
+              cargaConservadora:
+                "Carga conservadora moderada acorde a tolerancia y recuperación observada",
+              criteriosSuspension:
+                "Suspender o reducir volumen si aparece pérdida técnica o fatiga excesiva",
+              indicacionesTecnicas:
+                "Mantener tempo 3-0-1-0 uniforme en las 10 series del ejercicio principal.",
+              ejerciciosGrupo: [
+                {
+                  ejercicioId: gvtMain.ejercicioId,
+                  nombre: gvtMain.nombre,
+                  orden: 1,
+                  rol: "PRINCIPAL_GVT",
+                },
+              ],
+            });
+
+            ejercicios = fillUpToTarget([gvtMain, comp1, comp2, comp3], fillerPool);
+          } else {
+            nombreSesion =
+              sIdx % 2 === 0
+                ? `Sesión ${sIdx + 1} - Parejas Antagonistas Torso (T${effectiveTrimestre})`
+                : `Sesión ${sIdx + 1} - Parejas Antagonistas Pierna/Brazos (T${effectiveTrimestre})`;
+
+            const ag1 = mapWithCatalog({
+              ...(sIdx % 2 === 0 ? MOCK_EXERCISES.pressBanca : MOCK_EXERCISES.legExtension),
+              sistemaEntrenamiento: "ANTAGONISTA",
+              grupoMetodoId: "ANT-1",
+            });
+            const ant1 = mapWithCatalog({
+              ...(sIdx % 2 === 0 ? MOCK_EXERCISES.remoPolea : MOCK_EXERCISES.legCurl),
+              sistemaEntrenamiento: "ANTAGONISTA",
+              grupoMetodoId: "ANT-1",
+            });
+            const ag2 = mapWithCatalog({
+              ...MOCK_EXERCISES.curlBiceps,
+              sistemaEntrenamiento: "ANTAGONISTA",
+              grupoMetodoId: "ANT-2",
+            });
+            const ant2 = mapWithCatalog({
+              ...MOCK_EXERCISES.pushdownTriceps,
+              sistemaEntrenamiento: "ANTAGONISTA",
+              grupoMetodoId: "ANT-2",
+            });
+
+            sistemasUsados.add("ANTAGONISTA");
+            agrupacionesMetodologicas.push(
+              {
+                grupoId: "ANT-1",
+                sistemaEntrenamiento: "ANTAGONISTA",
+                grupoMuscularObjetivo:
+                  sIdx % 2 === 0 ? "Pecho y Espalda" : "Cuádriceps e Isquiotibiales",
+                grupoAgonista: sIdx % 2 === 0 ? "Pecho" : "Cuádriceps",
+                grupoAntagonista: sIdx % 2 === 0 ? "Espalda" : "Isquiotibiales",
+                rondasOSets: 3,
+                descansoEntreEjerciciosSegundos: 30,
+                descansoEntreRondasSegundos: 90,
+                indicacionesTecnicas: "Alternar agonista y antagonista conservando control postural.",
+                ejerciciosGrupo: [
+                  {
+                    ejercicioId: ag1.ejercicioId,
+                    nombre: ag1.nombre,
+                    orden: 1,
+                    rol: "AGONISTA",
+                  },
+                  {
+                    ejercicioId: ant1.ejercicioId,
+                    nombre: ant1.nombre,
+                    orden: 2,
+                    rol: "ANTAGONISTA",
+                  },
+                ],
+              },
+              {
+                grupoId: "ANT-2",
+                sistemaEntrenamiento: "ANTAGONISTA",
+                grupoMuscularObjetivo: "Bíceps y Tríceps",
+                grupoAgonista: "Bíceps",
+                grupoAntagonista: "Tríceps",
+                rondasOSets: 3,
+                descansoEntreEjerciciosSegundos: 30,
+                descansoEntreRondasSegundos: 75,
+                indicacionesTecnicas: "Ejecución alternada equilibrada sin balanceo.",
+                ejerciciosGrupo: [
+                  {
+                    ejercicioId: ag2.ejercicioId,
+                    nombre: ag2.nombre,
+                    orden: 1,
+                    rol: "AGONISTA",
+                  },
+                  {
+                    ejercicioId: ant2.ejercicioId,
+                    nombre: ant2.nombre,
+                    orden: 2,
+                    rol: "ANTAGONISTA",
+                  },
+                ],
+              }
+            );
+
+            ejercicios = fillUpToTarget([ag1, ant1, ag2, ant2], fillerPool);
+          }
+        } else {
+          // AVANZADO
+          const useEspecializacionGigante =
+            effectiveBloque === "ESPECIALIZACION" &&
+            !conservative &&
+            sIdx % 2 === 1;
+          const useCompuesta =
+            (effectiveBloque === "ESPECIALIZACION" && sIdx % 2 === 0) ||
+            (effectiveBloque === "CONSOLIDACION" && sIdx % 2 === 1);
+
+          if (useEspecializacionGigante) {
+            nombreSesion = `Sesión ${sIdx + 1} - Bloque ${effectiveBloque} (Serie Gigante Hombros)`;
+            const g1 = mapWithCatalog({
+              ...MOCK_EXERCISES.pressMilitar,
+              rpe: 8,
+              sistemaEntrenamiento: "SERIE_GIGANTE",
+              grupoMetodoId: "GIG-1",
+            });
+            const g2 = mapWithCatalog({
+              ...MOCK_EXERCISES.elevacionesLaterales,
+              rpe: 8,
+              sistemaEntrenamiento: "SERIE_GIGANTE",
+              grupoMetodoId: "GIG-1",
+            });
+            const g3 = mapWithCatalog({
+              ...MOCK_EXERCISES.facePull,
+              rpe: 7.5,
+              sistemaEntrenamiento: "SERIE_GIGANTE",
+              grupoMetodoId: "GIG-1",
+            });
+
+            sistemasUsados.add("SERIE_GIGANTE");
+            agrupacionesMetodologicas.push({
+              grupoId: "GIG-1",
+              sistemaEntrenamiento: "SERIE_GIGANTE",
+              grupoMuscularObjetivo: "Hombros (deltoides anterior, lateral y posterior)",
+              rondasOSets: 3,
+              descansoEntreEjerciciosSegundos: 15,
+              descansoEntreRondasSegundos: 120,
+              indicacionesTecnicas:
+                "Tres ejercicios consecutivos de hombros con descanso mínimo entre estaciones.",
+              ejerciciosGrupo: [
+                { ejercicioId: g1.ejercicioId, nombre: g1.nombre, orden: 1, rol: "GIGANTE" },
+                { ejercicioId: g2.ejercicioId, nombre: g2.nombre, orden: 2, rol: "GIGANTE" },
+                { ejercicioId: g3.ejercicioId, nombre: g3.nombre, orden: 3, rol: "GIGANTE" },
+              ],
+            });
+            ejercicios = fillUpToTarget([g1, g2, g3], fillerPool);
+          } else if (useCompuesta) {
+            nombreSesion = `Sesión ${sIdx + 1} - Bloque ${effectiveBloque} (Serie Compuesta)`;
+            const c1 = mapWithCatalog({
+              ...MOCK_EXERCISES.pressInclinado,
+              rpe: 8,
+              sistemaEntrenamiento: "SERIE_COMPUESTA",
+              grupoMetodoId: "COMP-1",
+            });
+            const c2 = mapWithCatalog({
+              ...MOCK_EXERCISES.aperturasPecho,
+              rpe: 8,
+              sistemaEntrenamiento: "SERIE_COMPUESTA",
+              grupoMetodoId: "COMP-1",
+            });
+
+            sistemasUsados.add("SERIE_COMPUESTA");
+            agrupacionesMetodologicas.push({
+              grupoId: "COMP-1",
+              sistemaEntrenamiento: "SERIE_COMPUESTA",
+              grupoMuscularObjetivo: "Pecho (enfoque pectoral superior/medio)",
+              rondasOSets: 3,
+              descansoEntreEjerciciosSegundos: 15,
+              descansoEntreRondasSegundos: 90,
+              indicacionesTecnicas:
+                "Dos ejercicios consecutivos sobre el mismo grupo pectoral con técnica controlada.",
+              ejerciciosGrupo: [
+                { ejercicioId: c1.ejercicioId, nombre: c1.nombre, orden: 1, rol: "COMPUESTA" },
+                { ejercicioId: c2.ejercicioId, nombre: c2.nombre, orden: 2, rol: "COMPUESTA" },
+              ],
+            });
+            ejercicios = fillUpToTarget([c1, c2], fillerPool);
+          } else {
+            nombreSesion = `Sesión ${sIdx + 1} - Bloque ${effectiveBloque} (Superseries)`;
+            const s1 = mapWithCatalog({
+              ...MOCK_EXERCISES.pressBanca,
+              rpe: 8,
+              sistemaEntrenamiento: "SUPERSERIE",
+              grupoMetodoId: "SS-1",
+            });
+            const s2 = mapWithCatalog({
+              ...MOCK_EXERCISES.remoBarra,
+              rpe: 8,
+              sistemaEntrenamiento: "SUPERSERIE",
+              grupoMetodoId: "SS-1",
+            });
+
+            sistemasUsados.add("SUPERSERIE");
+            agrupacionesMetodologicas.push({
+              grupoId: "SS-1",
+              sistemaEntrenamiento: "SUPERSERIE",
+              grupoMuscularObjetivo: "Pecho y Espalda (antagonistas)",
+              grupoAgonista: "Pecho",
+              grupoAntagonista: "Espalda",
+              rondasOSets: 3,
+              descansoEntreEjerciciosSegundos: 20,
+              descansoEntreRondasSegundos: 90,
+              indicacionesTecnicas:
+                "Ejecutar ambos ejercicios consecutivos manteniendo control técnico.",
+              ejerciciosGrupo: [
+                { ejercicioId: s1.ejercicioId, nombre: s1.nombre, orden: 1, rol: "SUPERSERIE" },
+                { ejercicioId: s2.ejercicioId, nombre: s2.nombre, orden: 2, rol: "SUPERSERIE" },
+              ],
+            });
+            ejercicios = fillUpToTarget([s1, s2], fillerPool);
+          }
+        }
 
         return {
-          nombre: `Sesión ${sIdx + 1} - ${focusNames[sIdx % focusNames.length]}`,
+          nombre: nombreSesion,
           dia,
-          calentamiento: "Movilidad articular escapular y activación dinámica controlada (10 min)",
+          calentamiento: "Movilidad articular progresiva y activación dinámica (8-10 min)",
           ejercicios,
-          vueltaALaCalma: "Vuelta a la calma, respiración diafragmática y elongación (5 min)",
+          agrupacionesMetodologicas,
+          vueltaALaCalma: "Respiración diafragmática y elongación suave (5 min)",
         };
       });
 
+      const sistemasAplicados = Array.from(sistemasUsados);
+      const etapaLabel =
+        nivelTipo === "AVANZADO"
+          ? AVANZADO_BLOQUES[effectiveBloque!].titulo
+          : nivelTipo === "INTERMEDIO"
+          ? INTERMEDIO_TRIMESTRES[effectiveTrimestre!].titulo
+          : INICIAL_TRIMESTRES[effectiveTrimestre!].titulo;
+
       return {
-        numeroNivel: levelNum,
-        nombreNivel: `Nivel ${levelNum}: ${getNivelName(levelNum)}`,
-        objetivoEspecifico: `Desarrollo de capacidades físicas y control técnico para Nivel ${levelNum}`,
-        duracionSugeridaSemanas: 4,
-        criteriosDeProgreso: `Dominio técnico en ejercicios principales con RPE 7-8 durante 3 semanas`,
-        criteriosDeRegresion: `Dolor articular o fatiga neuromuscular persistente`,
+        nivelTipo,
+        numeroNivel: nivelNum,
+        nombreNivel: def.nombreOficial,
+        ...(nivelTipo === "AVANZADO"
+          ? { bloqueEspecializacion: effectiveBloque! }
+          : { trimestre: effectiveTrimestre! }),
+        objetivoEspecifico: etapaLabel,
+        sistemasAplicados,
+        justificacionMetodo: `${etapaLabel} — Selección metodológica ajustada a ${def.tipo} y evaluación del socio.`,
+        metodologiaAdaptadaPorSeguridad: conservative ? true : false,
+        ...(conservative
+          ? {
+              motivoAdaptacionSeguridad:
+                "Metodología modulada por lesiones declaradas, capacidad física o inactividad reciente.",
+            }
+          : {}),
+        duracionSugeridaSemanas: nivelTipo === "AVANZADO" ? 6 : 12,
+        criteriosDeProgreso:
+          "Dominio técnico consistente, buena recuperación entre sesiones y evaluación profesional.",
+        criteriosDeRegresion:
+          "Dolor articular, deterioro técnico o fatiga acumulada sin recuperación adecuada.",
         sesiones,
       };
     };
 
-    let targetLevelsToEmit: number[] = [nivelObjetivo];
+    const targetNum = targetMeta.nivelObjetivoGeneracion;
+    let targetLevelsToEmit: Array<1 | 2 | 3> = [targetNum];
     if (this.behavior === "LESS_THAN_6_LEVELS") targetLevelsToEmit = [];
     if (this.behavior === "MORE_THAN_6_LEVELS" || this.behavior === "MULTIPLE_LEVELS") {
-      const nextLevel = (nivelObjetivo % 6) + 1;
-      targetLevelsToEmit = [nivelObjetivo, nextLevel];
+      const nextLevel = (((targetNum % 3) + 1) as 1 | 2 | 3);
+      targetLevelsToEmit = [targetNum, nextLevel];
     }
     if (this.behavior === "WRONG_TARGET_LEVEL") {
-      targetLevelsToEmit = [(nivelObjetivo % 6) + 1];
+      targetLevelsToEmit = [(((targetNum % 3) + 1) as 1 | 2 | 3)];
     }
 
-    const niveles = targetLevelsToEmit.map(buildLevelEntry);
+    const niveles = targetLevelsToEmit.map((num) => buildLevelForTipo(num));
 
-
-    // Generar 20 recetas estructuradas con ingredientes, cantidades y macros
+    // Recetas nutricionales completas (>= 20)
     let numRecetas = 20;
     if (this.behavior === "LESS_THAN_20_RECIPES") numRecetas = 12;
 
@@ -488,10 +833,10 @@ export class MockAIPlanningProvider implements AIPlanningProvider {
     const sexoSocio = input?.socio?.sexo || "M";
     const objetivoSocio = input?.objetivos?.principal || "HIPERTROFIA";
 
-    // Estimación nutricional científica (Mifflin-St Jeor + factor de actividad + objetivo)
-    const bmr = sexoSocio === "F"
-      ? (10 * pesoSocio) + (6.25 * tallaSocio) - (5 * edadSocio) - 161
-      : (10 * pesoSocio) + (6.25 * tallaSocio) - (5 * edadSocio) + 5;
+    const bmr =
+      sexoSocio === "F"
+        ? 10 * pesoSocio + 6.25 * tallaSocio - 5 * edadSocio - 161
+        : 10 * pesoSocio + 6.25 * tallaSocio - 5 * edadSocio + 5;
     const tdee = Math.round(bmr * 1.45);
 
     let caloriasObjetivo = tdee;
@@ -506,7 +851,9 @@ export class MockAIPlanningProvider implements AIPlanningProvider {
 
     const proteinasObjetivo = Math.round(pesoSocio * factorProt);
     const grasasObjetivo = Math.round((caloriasObjetivo * 0.25) / 9);
-    const carbohidratosObjetivo = Math.round((caloriasObjetivo - (proteinasObjetivo * 4) - (grasasObjetivo * 9)) / 4);
+    const carbohidratosObjetivo = Math.round(
+      (caloriasObjetivo - proteinasObjetivo * 4 - grasasObjetivo * 9) / 4
+    );
 
     const momentos = [
       "DESAYUNO",
@@ -521,7 +868,6 @@ export class MockAIPlanningProvider implements AIPlanningProvider {
     const recetasPlantillas = [
       {
         nombre: "Omelette de claras con avena y palta",
-        momento: "DESAYUNO" as const,
         minutos: 15,
         porcion: { cantidad: 1, unidad: "plato", descripcion: "1 porción completa (~320 g)" },
         ingredientesDetalle: [
@@ -535,7 +881,6 @@ export class MockAIPlanningProvider implements AIPlanningProvider {
       },
       {
         nombre: "Pechuga de pollo a la plancha con arroz integral y brócoli",
-        momento: "ALMUERZO" as const,
         minutos: 25,
         porcion: { cantidad: 1, unidad: "plato", descripcion: "1 plato balanceado (~420 g)" },
         ingredientesDetalle: [
@@ -548,11 +893,10 @@ export class MockAIPlanningProvider implements AIPlanningProvider {
       },
       {
         nombre: "Filete de pescado blanco al horno con camote y ensalada",
-        momento: "CENA" as const,
         minutos: 25,
         porcion: { cantidad: 1, unidad: "plato", descripcion: "1 plato ligero (~380 g)" },
         ingredientesDetalle: [
-          { nombre: "Filete de pescado blanco (tilapia o corvina)", cantidad: 170, unidad: "g" },
+          { nombre: "Filete de pescado blanco", cantidad: 170, unidad: "g" },
           { nombre: "Camote / Batata horneada", cantidad: 100, unidad: "g" },
           { nombre: "Ensalada verde mixta", cantidad: 80, unidad: "g" },
           { nombre: "Aceite de oliva", cantidad: 6, unidad: "ml" },
@@ -560,34 +904,35 @@ export class MockAIPlanningProvider implements AIPlanningProvider {
         macros: { caloriasKcal: 430, proteinasG: 40, carbohidratosG: 35, grasasG: 14 },
       },
       {
-        nombre: "Batido proteico con plátano y crema de maní",
-        momento: "SNACK_PRE" as const,
+        nombre: "Batido proteico con plátano y semillas de chía",
         minutos: 5,
         porcion: { cantidad: 1, unidad: "vaso", descripcion: "1 vaso grande (~350 ml)" },
         ingredientesDetalle: [
-          { nombre: "Proteína de suero (Whey)", cantidad: 30, unidad: "g" },
+          { nombre: "Proteína aislada vegetal/suero", cantidad: 30, unidad: "g" },
           { nombre: "Plátano maduro", cantidad: 1, unidad: "unidad" },
-          { nombre: "Crema de maní natural", cantidad: 15, unidad: "g" },
-          { nombre: "Bebida vegetal de almendras sin azúcar", cantidad: 200, unidad: "ml" },
+          { nombre: "Semillas de chía", cantidad: 10, unidad: "g" },
+          { nombre: "Bebida vegetal de arroz", cantidad: 200, unidad: "ml" },
         ],
-        macros: { caloriasKcal: 340, proteinasG: 28, carbohidratosG: 35, grasasG: 10 },
+        macros: { caloriasKcal: 310, proteinasG: 27, carbohidratosG: 36, grasasG: 7 },
       },
       {
-        nombre: "Yogurt griego natural con frutos rojos y nueces",
-        momento: "SNACK_POST" as const,
-        minutos: 5,
-        porcion: { cantidad: 1, unidad: "bowl", descripcion: "1 bowl mediano (~250 g)" },
+        nombre: "Bowl de quinua con huevo cocido y vegetales salteados",
+        minutos: 15,
+        porcion: { cantidad: 1, unidad: "bowl", descripcion: "1 bowl mediano (~300 g)" },
         ingredientesDetalle: [
-          { nombre: "Yogurt griego natural sin azúcar", cantidad: 180, unidad: "g" },
-          { nombre: "Arándanos y fresas frescas", cantidad: 60, unidad: "g" },
-          { nombre: "Nueces picadas", cantidad: 15, unidad: "g" },
+          { nombre: "Quinua cocida", cantidad: 140, unidad: "g" },
+          { nombre: "Huevos cocidos", cantidad: 2, unidad: "unidad" },
+          { nombre: "Calabacín y pimientos", cantidad: 90, unidad: "g" },
         ],
-        macros: { caloriasKcal: 260, proteinasG: 20, carbohidratosG: 18, grasasG: 12 },
+        macros: { caloriasKcal: 360, proteinasG: 22, carbohidratosG: 38, grasasG: 13 },
       },
     ];
 
     const recetas = Array.from({ length: numRecetas }).map((_, idx) => {
-      const id = this.behavior === "DUPLICATE_RECIPES" && idx > 5 ? "REC-DUPLICADA" : `REC-${idx + 1}`;
+      const id =
+        this.behavior === "DUPLICATE_RECIPES" && idx > 5
+          ? "REC-DUPLICADA"
+          : `REC-${idx + 1}`;
       const plantilla = recetasPlantillas[idx % recetasPlantillas.length];
       const momento = momentos[idx % momentos.length];
 
@@ -605,27 +950,30 @@ export class MockAIPlanningProvider implements AIPlanningProvider {
         macrosPorcion: plantilla.macros,
         ingredientes: ingredientesResumen,
         instrucciones: [
-          "Paso 1: Lavar y preparar los ingredientes frescos pesando las porciones exactas indicadas.",
-          "Paso 2: Cocinar a la plancha, horno o vapor a fuego medio controlando los tiempos.",
-          "Paso 3: Servir en plato según la porción indicada y consumir caliente o fresco.",
+          "Paso 1: Lavar y preparar los ingredientes frescos pesando las porciones exactas.",
+          "Paso 2: Cocinar a la plancha, horno o vapor controlando los tiempos.",
+          "Paso 3: Servir según la porción indicada.",
         ],
         porciones: plantilla.porcion.cantidad,
-        opcionesSustitucion: "Puede sustituir la fuente proteica por otra opción magra equivalente respetando el gramaje indicado.",
-        beneficioClave: "Aporte óptimo y balanceado de macronutrientes adaptado a los requerimientos calóricos del socio.",
+        opcionesSustitucion:
+          "Puede sustituir la fuente proteica por otra opción equivalente respetando el gramaje.",
+        beneficioClave:
+          "Aporte balanceado de macronutrientes ajustado a los requerimientos del socio.",
       };
     });
 
     const mockOutput = {
       metadataGeneracion: {
-        versionSchema: "2.0" as const,
+        versionSchema: "3.0" as const,
         timestamp: new Date().toISOString(),
-        resumenEstrategia: `Planificación personalizada orientada a ${input?.objetivos?.principal || "HIPERTROFIA"} para Nivel ${nivelObjetivo}.`,
-        nivelInicialRecomendado: nivelObjetivo,
-        justificacionNivelInicial: `Nivel objetivo vigente (${nivelObjetivo}) según evaluación y estado del socio.`,
+        resumenEstrategia: `Planificación ${targetMeta.nivelTipoObjetivo} para ${input?.objetivos?.principal || "HIPERTROFIA"}.`,
+        nivelInicialRecomendado: targetNum,
+        nivelTipoObjetivo: targetMeta.nivelTipoObjetivo,
+        justificacionNivelInicial: `${THREE_LEVEL_DEFINITIONS[targetMeta.nivelTipoObjetivo].nombreOficial} determinado por experiencia y evaluación.`,
       },
       planEntrenamiento: {
-        titulo: `Plan de Entrenamiento Personalizado — ${input?.objetivos?.principal || "HIPERTROFIA"}`,
-        descripcionGeneral: `Programa para Nivel ${nivelObjetivo} con frecuencia de ${diasPorSemana} días por semana.`,
+        titulo: `Plan Personalizado (${targetMeta.nivelTipoObjetivo}) — ${input?.objetivos?.principal || "HIPERTROFIA"}`,
+        descripcionGeneral: `Programa de nivel ${targetMeta.nivelTipoObjetivo} con frecuencia de ${diasPorSemana} días por semana.`,
         splitSugerido: diasPorSemana >= 4 ? "Torso / Pierna" : "Full Body",
         frecuenciaSemanal: diasPorSemana,
         niveles,
@@ -635,8 +983,8 @@ export class MockAIPlanningProvider implements AIPlanningProvider {
         descripcionGeneral: `Guía alimentaria orientativa adaptada a preferencia ${input?.alimentacionDeclarada?.preferencia || "Omnívoro"} y objetivo ${objetivoSocio}.`,
         lineamientosGenerales: [
           "Priorizar alimentos enteros, magros y no ultraprocesados.",
-          "Distribuir la ingesta proteica en 3 a 5 tomas diarias para optimizar la síntesis muscular.",
-          "Ajustar la ingesta hídrica según la intensidad del entrenamiento diario.",
+          "Distribuir la ingesta proteica en 3 a 5 tomas diarias.",
+          "Ajustar hidratación según intensidad y duración de cada sesión.",
         ],
         recomendacionHidratacion: `Consumir aproximadamente ${input?.alimentacionDeclarada?.consumoAguaLitrosPorDia || 2.5} litros de agua al día.`,
         objetivosNutricionalesDiarios: {
@@ -645,20 +993,25 @@ export class MockAIPlanningProvider implements AIPlanningProvider {
           carbohidratosObjetivoG: carbohidratosObjetivo,
           grasasObjetivoG: grasasObjetivo,
           distribucionCaloricaPorcentaje: {
-            proteinas: Math.round((proteinasObjetivo * 4 / caloriasObjetivo) * 100),
-            carbohidratos: Math.round((carbohidratosObjetivo * 4 / caloriasObjetivo) * 100),
-            grasas: Math.round((grasasObjetivo * 9 / caloriasObjetivo) * 100),
+            proteinas: Math.round(((proteinasObjetivo * 4) / caloriasObjetivo) * 100),
+            carbohidratos: Math.round(((carbohidratosObjetivo * 4) / caloriasObjetivo) * 100),
+            grasas: Math.round(((grasasObjetivo * 9) / caloriasObjetivo) * 100),
           },
           resumenEstrategiaNutricional: `Estrategia nutricional estimada para socio de ${pesoSocio} kg con meta de ${objetivoSocio}.`,
         },
         recetas,
       },
       evaluacionSeguridad: {
-        requiresHumanReview: Boolean(input?.entrenamiento?.lesionesDeclaradas || input?.alimentacionDeclarada?.alergiasIntolerancias),
+        requiresHumanReview: Boolean(
+          input?.entrenamiento?.lesionesDeclaradas ||
+            input?.alimentacionDeclarada?.alergiasIntolerancias ||
+            targetMeta.requiereRevisionClasificacion
+        ),
         banderasAdvertencia: input?.entrenamiento?.lesionesDeclaradas
           ? [`Lesión o molestia declarada: ${input.entrenamiento.lesionesDeclaradas}`]
           : [],
-        observacionesMedicasDeclaradas: input?.entrenamiento?.lesionesDeclaradas || "Ninguna lesión declarada",
+        observacionesMedicasDeclaradas:
+          input?.entrenamiento?.lesionesDeclaradas || "Ninguna lesión declarada",
         alergiasDetectadasYMitigadas: input?.alimentacionDeclarada?.alergiasIntolerancias
           ? [input.alimentacionDeclarada.alergiasIntolerancias]
           : [],
@@ -675,16 +1028,4 @@ export class MockAIPlanningProvider implements AIPlanningProvider {
       },
     };
   }
-}
-
-function getNivelName(n: number): string {
-  const names = [
-    "Adaptación Anatómica y Aprendizaje Técnico",
-    "Acondicionamiento y Capacidad de Trabajo",
-    "Sobrecarga Progresiva Fundamental",
-    "Especialización e Intensificación",
-    "Consolidación y Máximo Estímulo",
-    "Rendimiento Avanzado y Periodización",
-  ];
-  return names[n - 1] || `Fase ${n}`;
 }

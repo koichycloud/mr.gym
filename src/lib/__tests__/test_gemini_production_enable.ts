@@ -122,7 +122,7 @@ function createSampleInput(overrides: Partial<PlanningAIInput> = {}): PlanningAI
       principal: "HIPERTROFIA",
       secundario: "Fuerza general",
       nivel: "INTERMEDIO",
-      tiempoEntrenando: "1-2 años",
+      tiempoEntrenando: "14 meses",
       experienciaPrevia: "Gimnasio",
     },
     disponibilidad: {
@@ -764,6 +764,7 @@ async function runSuite() {
         activo: true,
         objetivoPrincipal: "HIPERTROFIA",
         nivel: "INTERMEDIO",
+        tiempoEntrenando: "14 meses",
         diasPorSemana: 3,
         duracionMinutos: 60,
         lesionesReportadas: "Tendinitis rotuliana leve en rodilla izquierda",

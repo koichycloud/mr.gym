@@ -1,5 +1,10 @@
 import prisma from "../prisma";
 import { resolveNivelObjetivoGeneracion, TargetLevelOrigin } from "./target-level";
+import {
+  BloqueEspecializacionAvanzado,
+  NivelOficialTipo,
+  TrimestreOficial,
+} from "../training-methodology";
 
 export interface RawPlanningData {
   socio: {
@@ -71,8 +76,18 @@ export interface RawPlanningData {
     activo: boolean;
     estado: string;
     nivelActual: number;
+    contenido?: any;
   } | null;
-  nivelObjetivoGeneracion: number;
+  nivelObjetivoGeneracion: 1 | 2 | 3;
+  nivelTipoObjetivo: NivelOficialTipo;
+  trimestreObjetivo: TrimestreOficial | null;
+  bloqueEspecializacion: BloqueEspecializacionAvanzado | null;
+  mesesExperiencia: number | null;
+  mesesInactividad: number | null;
+  inactividadProlongada: boolean;
+  requiereRevisionClasificacion: boolean;
+  usarVarianteConservadora: boolean;
+  motivosRevisionNivel: string[];
   origenNivelObjetivo: TargetLevelOrigin;
 }
 
@@ -150,6 +165,7 @@ export async function collectPlanningData(socioId: string): Promise<RawPlanningD
         activo: true,
         estado: true,
         nivelActual: true,
+        contenido: true,
       },
     }),
   ]);
@@ -219,6 +235,15 @@ export async function collectPlanningData(socioId: string): Promise<RawPlanningD
     historialMedidas,
     planEntrenamientoVigente: planEntrenamientoVigente || null,
     nivelObjetivoGeneracion: targetResolution.nivelObjetivoGeneracion,
+    nivelTipoObjetivo: targetResolution.nivelTipoObjetivo,
+    trimestreObjetivo: targetResolution.trimestreObjetivo,
+    bloqueEspecializacion: targetResolution.bloqueEspecializacion,
+    mesesExperiencia: targetResolution.mesesExperiencia,
+    mesesInactividad: targetResolution.mesesInactividad,
+    inactividadProlongada: targetResolution.inactividadProlongada,
+    requiereRevisionClasificacion: targetResolution.requiereRevisionClasificacion,
+    usarVarianteConservadora: targetResolution.usarVarianteConservadora,
+    motivosRevisionNivel: targetResolution.motivosRevision,
     origenNivelObjetivo: targetResolution.origen,
   };
 }

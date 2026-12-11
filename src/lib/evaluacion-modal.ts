@@ -1,4 +1,5 @@
 import { updatePlanningProfileSchema } from "./validations";
+import { normalizePerfilNivelAlias } from "./training-methodology";
 
 export type EvaluacionModalMode = "view" | "edit";
 
@@ -82,7 +83,7 @@ export function createDefaultProfileFormData(socioId: string): ProfileFormData {
     fechaInicio: new Date().toISOString().split("T")[0],
     objetivoPrincipal: "HIPERTROFIA",
     objetivoSecundario: "",
-    nivel: "PRINCIPIANTE",
+    nivel: "INICIAL",
     tiempoEntrenando: "",
     experienciaPrevia: "",
     capacidadCardiovascular: "MEDIA",
@@ -129,7 +130,7 @@ export function buildProfileFormDataFromActiveProfile(
       : toDateInputValue(activeProfile.fechaInicio, defaults.fechaInicio),
     objetivoPrincipal: activeProfile.objetivoPrincipal || defaults.objetivoPrincipal,
     objetivoSecundario: activeProfile.objetivoSecundario || "",
-    nivel: activeProfile.nivel || defaults.nivel,
+    nivel: normalizePerfilNivelAlias(activeProfile.nivel) || defaults.nivel,
     tiempoEntrenando: activeProfile.tiempoEntrenando || "",
     experienciaPrevia: activeProfile.experienciaPrevia || "",
     capacidadCardiovascular: activeProfile.capacidadCardiovascular || "MEDIA",

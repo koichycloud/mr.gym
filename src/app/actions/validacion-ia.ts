@@ -19,6 +19,7 @@ export interface ResultadoValidacionIA {
       existe: boolean;
       tieneObjetivo: boolean;
       tieneNivel: boolean;
+      tieneExperienciaDeterminable: boolean;
       tieneDiasPorSemana: boolean;
       tieneDuracionMinutos: boolean;
       tienePreferenciaAlimenticia: boolean;
@@ -71,15 +72,28 @@ export async function validarDatosParaGeneracionIA(
       },
     });
 
-    // 3. Obtener última medición física si existe
-    const ultimaMedida = await prisma.medidaFisica.findFirst({
-      where: { socioId },
-      orderBy: { fecha: "desc" },
-      select: {
-        peso: true,
-        altura: true,
-      },
-    });
+    // 3. Obtener última medición física y plan de entrenamiento vigente en paralelo
+    const [ultimaMedida, planEntrenamientoVigente] = await Promise.all([
+      prisma.medidaFisica.findFirst({
+        where: { socioId },
+        orderBy: { fecha: "desc" },
+        select: {
+          peso: true,
+          altura: true,
+        },
+      }),
+      prisma.planEntrenamiento.findFirst({
+        where: { socioId, activo: true },
+        orderBy: { version: "desc" },
+        select: {
+          id: true,
+          activo: true,
+          estado: true,
+          nivelActual: true,
+          contenido: true,
+        },
+      }),
+    ]);
 
     const camposFaltantesEntrenamiento: string[] = [];
     const camposFaltantesAlimentacion: string[] = [];
@@ -126,6 +140,7 @@ export async function validarDatosParaGeneracionIA(
               existe: false,
               tieneObjetivo: false,
               tieneNivel: false,
+              tieneExperienciaDeterminable: false,
               tieneDiasPorSemana: false,
               tieneDuracionMinutos: false,
               tienePreferenciaAlimenticia: false,
@@ -149,7 +164,26 @@ export async function validarDatosParaGeneracionIA(
 
     const tieneNivel = Boolean(perfil.nivel && perfil.nivel.trim().length > 0);
     if (!tieneNivel) {
-      camposFaltantesEntrenamiento.push("Nivel de experiencia / acondicionamiento");
+      camposFaltantesEntrenamiento.push("Nivel de experiencia / acondicionamiento (INICIAL, INTERMEDIO o AVANZADO)");
+    }
+
+    // Validar resolución determinista de nivel y experiencia real bajo metodología de 3 niveles
+    const { resolveNivelObjetivoGeneracion } = await import("@/lib/ai/target-level");
+    let tieneExperienciaDeterminable = false;
+    try {
+      const resolucion = resolveNivelObjetivoGeneracion({
+        activeTrainingPlan: planEntrenamientoVigente,
+        perfil,
+      });
+      tieneExperienciaDeterminable = true;
+      for (const motivo of resolucion.motivosRevision) {
+        advertencias.push(motivo);
+      }
+    } catch (err: any) {
+      camposFaltantesEntrenamiento.push(
+        err?.message ||
+          "Clasificación / confirmación de experiencia real de entrenamiento requerida (meses entrenando)."
+      );
     }
 
     const tieneDiasPorSemana = typeof perfil.diasPorSemana === "number" && perfil.diasPorSemana >= 1 && perfil.diasPorSemana <= 7;
@@ -204,6 +238,7 @@ export async function validarDatosParaGeneracionIA(
             existe: true,
             tieneObjetivo,
             tieneNivel,
+            tieneExperienciaDeterminable,
             tieneDiasPorSemana,
             tieneDuracionMinutos,
             tienePreferenciaAlimenticia,

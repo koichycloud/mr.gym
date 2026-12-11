@@ -8,6 +8,7 @@ import {
 } from "../validations";
 import { RawPlanningData } from "./data-collector";
 import { resolveNivelObjetivoGeneracion } from "./target-level";
+import { normalizePerfilNivelAlias, numeroToLevelTipo } from "../training-methodology";
 
 /**
  * Limpia y sanitiza texto libre para mitigar prompt injections y eliminar caracteres de control.
@@ -139,13 +140,29 @@ export function sanitizePlanningAIInput(raw: RawPlanningData): PlanningAIInput {
     diasPreferidos.push(...defaultDays.slice(0, Math.min(raw.perfil.diasPorSemana, 7)));
   }
 
-  const resolvedTarget =
-    typeof raw.nivelObjetivoGeneracion === "number"
-      ? raw.nivelObjetivoGeneracion
+  const resolvedTargetObj =
+    typeof raw.nivelObjetivoGeneracion === "number" && raw.nivelTipoObjetivo
+      ? {
+          nivelObjetivoGeneracion: raw.nivelObjetivoGeneracion as 1 | 2 | 3,
+          nivelTipoObjetivo: raw.nivelTipoObjetivo,
+          trimestreObjetivo: raw.trimestreObjetivo ?? null,
+          bloqueEspecializacion: raw.bloqueEspecializacion ?? null,
+          mesesExperiencia: raw.mesesExperiencia ?? null,
+          mesesInactividad: raw.mesesInactividad ?? null,
+          inactividadProlongada: Boolean(raw.inactividadProlongada),
+          requiereRevisionClasificacion: Boolean(raw.requiereRevisionClasificacion),
+          usarVarianteConservadora: Boolean(raw.usarVarianteConservadora),
+        }
       : resolveNivelObjetivoGeneracion({
           activeTrainingPlan: raw.planEntrenamientoVigente,
           perfil: raw.perfil,
-        }).nivelObjetivoGeneracion;
+        });
+
+  const normalizedNivelPerfil =
+    normalizePerfilNivelAlias(raw.perfil.nivel) ||
+    resolvedTargetObj.nivelTipoObjetivo ||
+    numeroToLevelTipo(resolvedTargetObj.nivelObjetivoGeneracion) ||
+    "INICIAL";
 
   // 4. Construir objeto sanitizado
   const rawInputCandidate = {
@@ -162,10 +179,16 @@ export function sanitizePlanningAIInput(raw: RawPlanningData): PlanningAIInput {
         ? (raw.perfil.objetivoPrincipal as (typeof OBJETIVOS_PLANIFICACION)[number])
         : "HIPERTROFIA",
       secundario: sanitizeText(raw.perfil.objetivoSecundario, 250),
-      nivel: (NIVELES_PLANIFICACION as readonly string[]).includes(raw.perfil.nivel)
-        ? (raw.perfil.nivel as (typeof NIVELES_PLANIFICACION)[number])
-        : "INTERMEDIO",
-      nivelObjetivoGeneracion: resolvedTarget,
+      nivel: normalizedNivelPerfil,
+      nivelObjetivoGeneracion: resolvedTargetObj.nivelObjetivoGeneracion,
+      nivelTipoObjetivo: resolvedTargetObj.nivelTipoObjetivo,
+      trimestreObjetivo: resolvedTargetObj.trimestreObjetivo,
+      bloqueEspecializacion: resolvedTargetObj.bloqueEspecializacion,
+      mesesExperiencia: resolvedTargetObj.mesesExperiencia,
+      mesesInactividad: resolvedTargetObj.mesesInactividad,
+      inactividadProlongada: resolvedTargetObj.inactividadProlongada,
+      requiereRevisionClasificacion: resolvedTargetObj.requiereRevisionClasificacion,
+      usarVarianteConservadora: resolvedTargetObj.usarVarianteConservadora,
       tiempoEntrenando: sanitizeText(raw.perfil.tiempoEntrenando, 100),
       experienciaPrevia: sanitizeText(raw.perfil.experienciaPrevia, 500),
     },

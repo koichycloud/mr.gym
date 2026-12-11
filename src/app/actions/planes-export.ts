@@ -12,6 +12,10 @@ import {
   NutritionPlanPDFData,
   PDFExportOptions,
 } from "@/lib/pdf-generator";
+import {
+  inspectHistoricalTrainingPlan,
+  parseProfileMethodologyMeta,
+} from "@/lib/training-methodology";
 
 const exportarPlanEntrenamientoSchema = z.object({
   planId: z.string().min(1, "El ID del plan de entrenamiento es obligatorio."),
@@ -44,6 +48,9 @@ export async function exportarPlanEntrenamientoPDF(input: z.infer<typeof exporta
       include: {
         socio: { select: { id: true, codigo: true, nombres: true, apellidos: true } },
         entrenador: { select: { id: true, nombres: true, apellidos: true } },
+        perfilPlanificacion: {
+          select: { tiempoEntrenando: true, experienciaPrevia: true, nivel: true },
+        },
       },
     });
 
@@ -79,6 +86,13 @@ export async function exportarPlanEntrenamientoPDF(input: z.infer<typeof exporta
 
     const contenidoJSON = (plan.contenido as any) || {};
     const niveles = contenidoJSON.niveles || contenidoJSON.nivelesProgresivos || [];
+    const compat = inspectHistoricalTrainingPlan({
+      nivelActual: plan.nivelActual,
+      estado: plan.estado,
+      activo: plan.activo,
+      contenido: contenidoJSON,
+    });
+    const expMeta = parseProfileMethodologyMeta(plan.perfilPlanificacion || null);
 
     const pdfData: TrainingPlanPDFData = {
       titulo: plan.titulo,
@@ -86,6 +100,8 @@ export async function exportarPlanEntrenamientoPDF(input: z.infer<typeof exporta
       version: plan.version,
       estado: plan.estado,
       nivelActual: plan.nivelActual,
+      nivelOficialLabel: compat.displayLabel,
+      mesesExperiencia: expMeta.mesesExperiencia,
       frecuenciaSemanal: plan.frecuenciaSemanal,
       splitSugerido: plan.splitSugerido || contenidoJSON.splitSugerido,
       fechaInicio: plan.fechaInicio ? plan.fechaInicio.toISOString().slice(0, 10) : undefined,
@@ -94,7 +110,13 @@ export async function exportarPlanEntrenamientoPDF(input: z.infer<typeof exporta
         const sesList = n.sesiones || n.rutinas || [];
         return {
           numeroNivel: n.numeroNivel || n.nivel || i + 1,
+          nivelTipo: n.nivelTipo || null,
           nombreNivel: n.nombreNivel || n.enfoqueNivel || `Nivel ${i + 1}`,
+          trimestre: n.trimestre ?? null,
+          bloqueEspecializacion: n.bloqueEspecializacion ?? null,
+          sistemasAplicados: Array.isArray(n.sistemasAplicados) ? n.sistemasAplicados : null,
+          justificacionMetodo: n.justificacionMetodo || null,
+          motivoAdaptacionSeguridad: n.motivoAdaptacionSeguridad || null,
           objetivoEspecifico: n.objetivoEspecifico || n.enfoqueNivel || "Adaptación anatómica y control técnico",
           duracionSugeridaSemanas: n.duracionSugeridaSemanas || 4,
           criteriosDeProgreso: n.criteriosDeProgreso || "Cumplimiento del 85% de las repeticiones programadas",
@@ -104,6 +126,9 @@ export async function exportarPlanEntrenamientoPDF(input: z.infer<typeof exporta
             dia: r.dia || (r.diaSemana ? `Día ${r.diaSemana}` : `Día ${rIdx + 1}`),
             calentamiento: r.calentamiento || "5-10 min movilidad articular activa",
             vueltaALaCalma: r.vueltaALaCalma || "5 min estiramiento estático",
+            agrupacionesMetodologicas: Array.isArray(r.agrupacionesMetodologicas)
+              ? r.agrupacionesMetodologicas
+              : null,
             ejercicios: (r.ejercicios || []).map((e: any) => ({
               nombre: e.nombre || e.nombreEjercicio || "Ejercicio",
               grupoMuscular: e.grupoMuscular || "General",
@@ -112,6 +137,11 @@ export async function exportarPlanEntrenamientoPDF(input: z.infer<typeof exporta
               descansoSegundos: e.descansoSegundos || 60,
               tempo: e.tempo || "2-0-2",
               rpe: e.rpe || 7,
+              sistemaEntrenamiento: e.sistemaEntrenamiento || null,
+              grupoMetodoId: e.grupoMetodoId || null,
+              esTrabajoComplementario: Boolean(e.esTrabajoComplementario),
+              indicacionMetodo: e.indicacionMetodo || null,
+              seriesProgresion: Array.isArray(e.seriesProgresion) ? e.seriesProgresion : null,
               instrucciones: e.instrucciones || e.observaciones || "",
             })),
           })),

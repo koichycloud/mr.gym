@@ -188,7 +188,48 @@ export default function ProposalTrainingSection({
                   </div>
                 )}
 
-                {hasSecondary && (
+                  {/* Indicadores metodológicos del ejercicio (solo si existen en datos persistidos) */}
+                  {(ej.sistemaLabel || ej.esTrabajoComplementario) && (
+                    <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                      {ej.sistemaLabel && (
+                        <span className="badge badge-secondary badge-outline badge-xs font-semibold">
+                          {ej.sistemaLabel}
+                          {ej.grupoMetodoId ? ` (${ej.grupoMetodoId})` : ""}
+                        </span>
+                      )}
+                      {ej.esTrabajoComplementario && (
+                        <span className="badge badge-ghost badge-xs text-[10px]">
+                          Trabajo complementario
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  {ej.seriesProgresion.length > 0 && (
+                    <div className="rounded-lg bg-base-200/45 border border-base-200 p-2 space-y-1">
+                      <span className="text-[10px] font-bold uppercase text-primary block">
+                        Progresión por serie
+                      </span>
+                      <div className="space-y-1">
+                        {ej.seriesProgresion.map((sp) => (
+                          <div
+                            key={`${exKey}-sp-${sp.numeroSerie}`}
+                            className="flex flex-wrap items-center justify-between gap-1 text-[10px] bg-base-100 rounded px-2 py-1"
+                          >
+                            <strong className="text-primary">S{sp.numeroSerie}:</strong>
+                            <span>{sp.repeticiones} reps</span>
+                            <span className="text-base-content/75">{sp.cargaRelativa}</span>
+                            <span>{sp.descansoSegundos}s</span>
+                            {sp.intensidadRpe !== null && (
+                              <span className="font-semibold">RPE {sp.intensidadRpe}</span>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {hasSecondary && (
                   <div>
                     <button
                       type="button"
@@ -264,6 +305,21 @@ export default function ProposalTrainingSection({
                       <span className="text-[11px] text-base-content/65 block break-words">
                         {ej.grupoMuscular}
                       </span>
+                      {(ej.sistemaLabel || ej.esTrabajoComplementario) && (
+                        <div className="flex flex-wrap items-center gap-1 mt-1">
+                          {ej.sistemaLabel && (
+                            <span className="badge badge-secondary badge-outline badge-xs text-[10px]">
+                              {ej.sistemaLabel}
+                              {ej.grupoMetodoId ? ` · ${ej.grupoMetodoId}` : ""}
+                            </span>
+                          )}
+                          {ej.esTrabajoComplementario && (
+                            <span className="badge badge-ghost badge-xs text-[10px]">
+                              Complementario
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </div>
                     <div className="col-span-1 text-center font-black text-primary">
                       {ej.series}
@@ -288,7 +344,48 @@ export default function ProposalTrainingSection({
                       )}
                     </div>
                     <div className="col-span-2 flex items-center justify-end gap-1">
-                      {hasSecondary && (
+                        {/* Indicadores metodológicos del ejercicio (solo si existen en datos persistidos) */}
+                  {(ej.sistemaLabel || ej.esTrabajoComplementario) && (
+                    <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                      {ej.sistemaLabel && (
+                        <span className="badge badge-secondary badge-outline badge-xs font-semibold">
+                          {ej.sistemaLabel}
+                          {ej.grupoMetodoId ? ` (${ej.grupoMetodoId})` : ""}
+                        </span>
+                      )}
+                      {ej.esTrabajoComplementario && (
+                        <span className="badge badge-ghost badge-xs text-[10px]">
+                          Trabajo complementario
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  {ej.seriesProgresion.length > 0 && (
+                    <div className="rounded-lg bg-base-200/45 border border-base-200 p-2 space-y-1">
+                      <span className="text-[10px] font-bold uppercase text-primary block">
+                        Progresión por serie
+                      </span>
+                      <div className="space-y-1">
+                        {ej.seriesProgresion.map((sp) => (
+                          <div
+                            key={`${exKey}-sp-${sp.numeroSerie}`}
+                            className="flex flex-wrap items-center justify-between gap-1 text-[10px] bg-base-100 rounded px-2 py-1"
+                          >
+                            <strong className="text-primary">S{sp.numeroSerie}:</strong>
+                            <span>{sp.repeticiones} reps</span>
+                            <span className="text-base-content/75">{sp.cargaRelativa}</span>
+                            <span>{sp.descansoSegundos}s</span>
+                            {sp.intensidadRpe !== null && (
+                              <span className="font-semibold">RPE {sp.intensidadRpe}</span>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {hasSecondary && (
                         <button
                           type="button"
                           onClick={() => toggleExerciseDetail(exKey)}
@@ -317,6 +414,28 @@ export default function ProposalTrainingSection({
                       )}
                     </div>
                   </div>
+
+                  {ej.seriesProgresion.length > 0 && (
+                    <div className="mt-2 rounded-lg bg-base-200/35 border border-base-200 p-2 text-[11px] space-y-1">
+                      <span className="text-[10px] font-bold uppercase text-primary block">
+                        Progresión piramidal por serie
+                      </span>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
+                        {ej.seriesProgresion.map((sp) => (
+                          <div
+                            key={`${exKey}-dsp-${sp.numeroSerie}`}
+                            className="bg-base-100 rounded px-2 py-1 border border-base-200 flex items-center justify-between gap-1 text-[10px]"
+                          >
+                            <strong className="text-primary">S{sp.numeroSerie}</strong>
+                            <span>{sp.repeticiones} reps</span>
+                            <span className="text-base-content/75 truncate">{sp.cargaRelativa}</span>
+                            <span>{sp.descansoSegundos}s</span>
+                            {sp.intensidadRpe !== null && <span>RPE {sp.intensidadRpe}</span>}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
                   {isDetailOpen && hasSecondary && (
                     <div className="mt-2 rounded-lg bg-base-200/45 p-2.5 text-[11px] text-base-content/85 space-y-1 break-words">
@@ -419,6 +538,75 @@ export default function ProposalTrainingSection({
 
                     {renderExerciseCardsAndTable(sesion, nivelIdxInArray)}
 
+                    {sesion.agrupacionesMetodologicas.length > 0 && (
+                      <div className="rounded-xl bg-base-100 border border-secondary/25 p-3 space-y-2 text-xs">
+                        <span className="font-bold text-secondary uppercase text-[10px] block">
+                          Estructura metodológica de la sesión
+                        </span>
+                        <div className="space-y-2">
+                          {sesion.agrupacionesMetodologicas.map((grp) => (
+                            <div
+                              key={`${sesion.id}-grp-${grp.grupoId}`}
+                              className="rounded-lg bg-base-200/45 border border-base-200 p-2.5 space-y-1 text-[11px]"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="badge badge-secondary badge-xs font-bold">
+                                    {grp.sistemaLabel}
+                                  </span>
+                                  <strong className="text-base-content">
+                                    {grp.grupoMuscularObjetivo}
+                                  </strong>
+                                </div>
+                                <span className="font-mono text-[10px] opacity-70">
+                                  {grp.grupoId}
+                                </span>
+                              </div>
+                              {(grp.grupoAgonista || grp.grupoAntagonista) && (
+                                <p className="text-base-content/80">
+                                  Agonista: <strong>{grp.grupoAgonista || "-"}</strong> · Antagonista:{" "}
+                                  <strong>{grp.grupoAntagonista || "-"}</strong>
+                                </p>
+                              )}
+                              {grp.ejerciciosGrupo.length > 0 && (
+                                <p className="text-base-content/85 break-words">
+                                  <strong>Orden:</strong>{" "}
+                                  {grp.ejerciciosGrupo
+                                    .map((m) => `${m.orden}. ${m.nombre}`)
+                                    .join(" → ")}
+                                </p>
+                              )}
+                              <div className="flex flex-wrap gap-2 text-[10px] text-base-content/75">
+                                {grp.protocolo && <span>Protocolo: {grp.protocolo}</span>}
+                                {grp.rondasOSets !== null && <span>Rondas/Series: {grp.rondasOSets}</span>}
+                                {grp.descansoEntreEjerciciosSegundos !== null && (
+                                  <span>Descanso entre ejercicios: {grp.descansoEntreEjerciciosSegundos}s</span>
+                                )}
+                                {grp.descansoEntreRondasSegundos !== null && (
+                                  <span>Descanso entre rondas: {grp.descansoEntreRondasSegundos}s</span>
+                                )}
+                              </div>
+                              {grp.cargaConservadora && (
+                                <p className="text-[10px] text-base-content/80">
+                                  <strong>Carga:</strong> {grp.cargaConservadora}
+                                </p>
+                              )}
+                              {grp.criteriosSuspension && (
+                                <p className="text-[10px] text-warning font-medium">
+                                  <strong>Criterio de ajuste/suspensión:</strong> {grp.criteriosSuspension}
+                                </p>
+                              )}
+                              {grp.indicacionesTecnicas && (
+                                <p className="text-[10px] text-base-content/75">
+                                  {grp.indicacionesTecnicas}
+                                </p>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
                     {sesion.vueltaALaCalma && (
                       <div className="rounded-xl bg-base-100 border border-base-200 p-2.5 text-xs">
                         <span className="font-bold text-info uppercase text-[10px] block">
@@ -463,13 +651,23 @@ export default function ProposalTrainingSection({
           )}
         </div>
 
-        {/* 2. Nivel asignado (Socio) vs Nivel inicial recomendado (Entrenador) */}
+        {/* 2. Nivel asignado (Socio) vs Nivel objetivo vigente (Entrenador) */}
         {viewerRole === "socio" && activeSocioLevel ? (
-          <div className="rounded-xl border border-primary/25 bg-base-100 p-3 space-y-1">
+          <div className="rounded-xl border border-primary/25 bg-base-100 p-3 space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
               <span className="badge badge-primary badge-sm font-bold">
-                Nivel actual asignado: Nivel {activeSocioLevel.numeroNivel}
+                Nivel actual asignado: {activeSocioLevel.displayBadge}
               </span>
+              {activeSocioLevel.trimestre && (
+                <span className="badge badge-outline badge-sm font-semibold">
+                  Trimestre {activeSocioLevel.trimestre}
+                </span>
+              )}
+              {activeSocioLevel.bloqueLabel && (
+                <span className="badge badge-outline badge-sm font-semibold">
+                  {activeSocioLevel.bloqueLabel}
+                </span>
+              )}
               <span className="font-bold text-xs sm:text-sm text-base-content break-words">
                 {activeSocioLevel.nombreNivel}
               </span>
@@ -477,6 +675,15 @@ export default function ProposalTrainingSection({
             <p className="text-xs text-base-content/80 break-words">
               {activeSocioLevel.objetivoEspecifico}
             </p>
+            {activeSocioLevel.sistemasLabels.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                {activeSocioLevel.sistemasLabels.map((lbl) => (
+                  <span key={lbl} className="badge badge-secondary badge-outline badge-xs font-semibold">
+                    {lbl}
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
         ) : (
           <div className="rounded-xl border border-primary/25 bg-base-100 p-3 space-y-1.5">
@@ -484,9 +691,19 @@ export default function ProposalTrainingSection({
               <div className="flex flex-wrap items-center gap-2">
                 <span className="badge badge-primary badge-sm font-bold">
                   {training.nivelesVisibles.length > 1
-                    ? `Nivel inicial recomendado: Nivel ${training.nivelInicialRecomendado}`
-                    : `Nivel objetivo vigente: Nivel ${training.nivelInicialRecomendado}`}
+                    ? `Nivel inicial recomendado: ${training.nivelOficialLabel}`
+                    : `Nivel objetivo vigente: ${training.nivelOficialLabel}`}
                 </span>
+                {recommendedLevelObj?.trimestre && (
+                  <span className="badge badge-outline badge-sm font-semibold">
+                    Trimestre {recommendedLevelObj.trimestre}
+                  </span>
+                )}
+                {recommendedLevelObj?.bloqueLabel && (
+                  <span className="badge badge-outline badge-sm font-semibold">
+                    {recommendedLevelObj.bloqueLabel}
+                  </span>
+                )}
                 {recommendedLevelObj && (
                   <span className="font-bold text-xs text-base-content break-words">
                     {recommendedLevelObj.nombreNivel}
@@ -495,17 +712,47 @@ export default function ProposalTrainingSection({
               </div>
               <span className="text-[11px] font-semibold text-base-content/70">
                 {training.totalNivelesPlanificados > 1
-                  ? `${training.totalNivelesPlanificados} niveles previstos`
+                  ? `${training.totalNivelesPlanificados} niveles históricos`
                   : "Programa de nivel único vigente"}
               </span>
             </div>
+            {training.mesesExperiencia !== null && (
+              <p className="text-[11px] font-medium text-base-content/75">
+                Experiencia considerada: <strong>{training.mesesExperiencia} meses</strong> de entrenamiento real.
+              </p>
+            )}
             {training.justificacionNivelInicial && (
               <p className="text-xs text-base-content/80 break-words">
                 {training.justificacionNivelInicial}
               </p>
             )}
+            {recommendedLevelObj?.sistemasLabels && recommendedLevelObj.sistemasLabels.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                <span className="text-[11px] font-semibold text-base-content/70">Sistemas:</span>
+                {recommendedLevelObj.sistemasLabels.map((lbl) => (
+                  <span key={lbl} className="badge badge-secondary badge-xs font-bold">
+                    {lbl}
+                  </span>
+                ))}
+              </div>
+            )}
+            {recommendedLevelObj?.justificacionMetodo && (
+              <p className="text-xs text-base-content/80 break-words">
+                <strong>Metodología aplicada:</strong> {recommendedLevelObj.justificacionMetodo}
+              </p>
+            )}
+            {recommendedLevelObj?.motivoAdaptacionSeguridad && (
+              <p className="text-[11px] text-warning font-semibold break-words">
+                Adaptación conservadora: {recommendedLevelObj.motivoAdaptacionSeguridad}
+              </p>
+            )}
+            {training.historicalReviewNotice && (
+              <div className="rounded-lg bg-warning/10 border border-warning/30 p-2 text-[11px] text-warning-content">
+                {training.historicalReviewNotice}
+              </div>
+            )}
             <p className="text-[11px] text-base-content/65 break-words">
-              Planificación de progresión: el cambio de nivel se realiza únicamente tras evaluación y autorización profesional del entrenador.
+              Evaluación para progresión: cualquier cambio de nivel se realiza únicamente tras evaluación y autorización del entrenador.
             </p>
           </div>
         )}
@@ -570,11 +817,23 @@ export default function ProposalTrainingSection({
                       <div className="min-w-0 flex-1 space-y-1">
                         <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                           <h6 className="font-bold text-sm text-base-content break-words">
-                            Nivel {nivel.numeroNivel}: {nivel.nombreNivel}
+                            {nivel.escala === "TRES_NIVELES"
+                              ? `${nivel.displayBadge}: ${nivel.nombreNivel}`
+                              : `Nivel ${nivel.numeroNivel}: ${nivel.nombreNivel}`}
                           </h6>
+                          {nivel.trimestre && (
+                            <span className="badge badge-outline badge-xs font-semibold">
+                              Trimestre {nivel.trimestre}
+                            </span>
+                          )}
+                          {nivel.bloqueLabel && (
+                            <span className="badge badge-outline badge-xs font-semibold">
+                              {nivel.bloqueLabel}
+                            </span>
+                          )}
                           {nivel.isRecommendedInitial && (
                             <span className="badge badge-primary badge-xs font-bold">
-                              Nivel inicial recomendado
+                              Nivel objetivo recomendado
                             </span>
                           )}
                           {nivel.isAssignedCurrent && !nivel.isRecommendedInitial && (

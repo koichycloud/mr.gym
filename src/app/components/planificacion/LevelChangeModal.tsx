@@ -3,10 +3,16 @@
 import { useState } from "react";
 import { Layers, AlertTriangle, CheckCircle, X, Loader2 } from "lucide-react";
 import { cambiarNivelPlanEntrenamiento } from "@/app/actions/planes-operaciones";
+import {
+  inspectHistoricalTrainingPlan,
+  THREE_LEVEL_DEFINITIONS,
+  numeroToLevelTipo,
+} from "@/lib/training-methodology";
 
 interface Props {
   planId: string;
   nivelActual: number;
+  planContenido?: any;
   socioNombre: string;
   isOpen: boolean;
   onClose: () => void;
@@ -16,11 +22,22 @@ interface Props {
 export default function LevelChangeModal({
   planId,
   nivelActual,
+  planContenido,
   socioNombre,
   isOpen,
   onClose,
   onSuccess,
 }: Props) {
+  const compat = inspectHistoricalTrainingPlan({
+    nivelActual,
+    contenido: planContenido,
+  });
+  const isHistoricalSix = compat.isHistoricalSixLevel;
+  const availableLevels = isHistoricalSix ? [1, 2, 3, 4, 5, 6] : [1, 2, 3];
+  const formatLvl = (lvlNum: number) =>
+    isHistoricalSix
+      ? `Nivel ${lvlNum}`
+      : numeroToLevelTipo(lvlNum) || `Nivel ${lvlNum}`;
   const [targetNivel, setTargetNivel] = useState<number>(nivelActual);
   const [motivo, setMotivo] = useState("");
   const [loading, setLoading] = useState(false);
@@ -92,18 +109,28 @@ export default function LevelChangeModal({
           <div className="bg-base-200/50 p-3 rounded-xl flex items-center justify-between text-xs">
             <div>
               <span className="opacity-60 block">Nivel Actual Vigente:</span>
-              <span className="font-bold text-primary text-sm">Nivel {nivelActual}</span>
+              <span className="font-bold text-primary text-sm">{formatLvl(nivelActual)}</span>
             </div>
             <div className="text-right">
               <span className="opacity-60 block">Nivel Objetivo:</span>
-              <span className="font-bold text-secondary text-sm">Nivel {targetNivel}</span>
+              <span className="font-bold text-secondary text-sm">{formatLvl(targetNivel)}</span>
             </div>
           </div>
 
+          {isHistoricalSix && compat.reviewNotice && (
+            <div className="rounded-xl bg-warning/10 border border-warning/30 p-2.5 text-[11px] text-warning-content">
+              {compat.reviewNotice}
+            </div>
+          )}
+
           <div>
-            <label className="label text-xs font-bold">Seleccionar Nuevo Nivel (1 al 6):</label>
-            <div className="grid grid-cols-6 gap-2">
-              {[1, 2, 3, 4, 5, 6].map((n) => (
+            <label className="label text-xs font-bold">
+              {isHistoricalSix
+                ? "Seleccionar Nivel (Escala histórica 1 al 6):"
+                : "Seleccionar Nuevo Nivel Oficial:"}
+            </label>
+            <div className={`grid ${isHistoricalSix ? "grid-cols-6" : "grid-cols-3"} gap-2`}>
+              {availableLevels.map((n) => (
                 <button
                   key={n}
                   type="button"
@@ -116,7 +143,7 @@ export default function LevelChangeModal({
                       : "btn-ghost bg-base-200"
                   }`}
                 >
-                  N{n}
+                  {isHistoricalSix ? `N${n}` : THREE_LEVEL_DEFINITIONS[numeroToLevelTipo(n)!].tipo}
                 </button>
               ))}
             </div>
@@ -127,7 +154,7 @@ export default function LevelChangeModal({
             <textarea
               className="textarea textarea-bordered w-full text-xs rounded-xl focus:textarea-primary"
               rows={2}
-              placeholder="Ej. Evaluación semanal superada. Se incrementa la intensidad al Nivel 3."
+              placeholder="Ej. Evaluación completada. Se actualiza según progreso técnico y recuperación."
               value={motivo}
               onChange={(e) => setMotivo(e.target.value)}
               disabled={loading}
@@ -138,7 +165,7 @@ export default function LevelChangeModal({
             <AlertTriangle className="w-4 h-4 shrink-0 text-warning mt-0.5" />
             <div>
               <strong className="block">Confirmación Requerida:</strong>
-              ¿Confirmas cambiar el nivel actual del plan de <strong>Nivel {nivelActual}</strong> a <strong>Nivel {targetNivel}</strong>? El historial y el contenido previo del plan se conservarán intactos.
+              ¿Confirmas cambiar el nivel actual del plan de <strong>{formatLvl(nivelActual)}</strong> a <strong>{formatLvl(targetNivel)}</strong>? El historial y el contenido previo del plan se conservarán intactos.
             </div>
           </div>
 

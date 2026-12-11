@@ -58,7 +58,7 @@ function createSampleInput(): PlanningAIInput {
       principal: "HIPERTROFIA",
       secundario: "Fuerza base",
       nivel: "INTERMEDIO",
-      tiempoEntrenando: "2 años",
+      tiempoEntrenando: "14 meses",
       experienciaPrevia: "Gimnasio",
     },
     disponibilidad: {
@@ -682,6 +682,7 @@ async function runParallelSuite() {
           activo: true,
           objetivoPrincipal: "HIPERTROFIA",
           nivel: "INTERMEDIO",
+          tiempoEntrenando: "14 meses",
           diasPorSemana: 4,
           duracionMinutos: 60,
           lesionesReportadas: "Tendinitis en hombro derecho",
