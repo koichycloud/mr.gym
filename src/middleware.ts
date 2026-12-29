@@ -22,8 +22,9 @@ export const config = {
          * - icons (PWA icons)
          * - screenshots (PWA screenshots)
          * - videos/kiosco/ (public kiosk screensaver videos)
+         * - illustrations/ejercicios/ (public exercise vector SVG illustrations)
          * - .well-known (assetlinks.json for APK verification)
          */
-        "/((?!login|kiosco|api/auth|_next/static|_next/image|favicon.ico|manifest.webmanifest|manifest.json|sw.js|workbox-|icons|screenshots|videos/kiosco/|\\.well-known).*)",
+        "/((?!login|kiosco|api/auth|_next/static|_next/image|favicon.ico|manifest.webmanifest|manifest.json|sw.js|workbox-|icons|screenshots|videos/kiosco/|illustrations/ejercicios/|\\.well-known).*)",
     ]
 }

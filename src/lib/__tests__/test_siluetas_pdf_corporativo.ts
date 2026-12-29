@@ -405,6 +405,20 @@ async function run() {
   assert(imgXObjectsNut >= 1, `PDF alimentación debe incrustar logo oficial MR. GYM (XObjects: ${imgXObjectsNut})`);
   console.log(`OK 5. PDFs generados correctamente (Train=${trainPdfBuf.byteLength}B / ${imgXObjectsTrain} imgs, Nut=${nutPdfBuf.byteLength}B / ${imgXObjectsNut} imgs)`);
 
+  // Verificar exclusión estática en middleware.ts solo para illustrations/ejercicios/
+  const mwSrc = fs.readFileSync(path.join(process.cwd(), "src/middleware.ts"), "utf8");
+  const mwMatch = mwSrc.match(/"(\/\(\(\?!.*?\)\.\*\))"/);
+  assert(Boolean(mwMatch), "src/middleware.ts conserva matcher estático");
+  const mwRegex = new RegExp(`^${mwMatch![1].replace(/\\\\/g, "\\")}$`);
+  assert(
+    !mwRegex.test(resGoblet.entry.svgPath) &&
+      mwRegex.test("/illustrations/otro/privado.svg") &&
+      mwRegex.test("/socios") &&
+      mwRegex.test("/admin/dashboard"),
+    "middleware.ts permite SVG estáticos en /illustrations/ejercicios/ y mantiene protegidas todas las rutas privadas"
+  );
+  console.log("OK 5b. Middleware permite /illustrations/ejercicios/*.svg preservando rutas protegidas");
+
   // --------------------------------------------------------------------------
   // 6. INTEGRIDAD INMUTABLE DE BD LOCAL
   // --------------------------------------------------------------------------
