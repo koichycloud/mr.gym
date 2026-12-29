@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 412 194" width="412" height="194" role="img" aria-label="Elevaciones Laterales en Polea Baja — Posición inicial y final (Máquina de polea baja con estribo unilateral)">
+  <rect x="0" y="0" width="412" height="194" rx="12" fill="#FFFFFF"/>
+  <rect x="12" y="6" width="54" height="3.2" rx="1.6" fill="#16325C"/>
+  <rect x="70" y="6" width="38" height="3.2" rx="1.6" fill="#C2186A"/>
+  <rect x="112" y="6" width="28" height="3.2" rx="1.6" fill="#9A6B32"/>
+  <text x="398" y="14.5" text-anchor="end" font-family="Arial,Helvetica,sans-serif" font-size="8.5" font-weight="700" fill="#475569">MR. GYM · HOMBROS · POLEA BAJA</text>
+  
+        <g>
+          <rect x="12" y="24" width="176" height="156" rx="10" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.2"/>
+          <rect x="20" y="31" width="58" height="15" rx="7.5" fill="#9A6B32"/>
+          <text x="49" y="41.5" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="8.0" font-weight="700" fill="#FFFFFF">1. INICIO</text>
+          <line x1="22" y1="164" x2="178" y2="164" stroke="#CBD5E1" stroke-width="1.6" stroke-linecap="round"/>
+          
+    <rect x="44" y="50" width="4" height="114" fill="#475569"/>
+    <rect x="36" y="161" width="24" height="3.2" rx="1.5" fill="#475569"/>
+    <rect x="27" y="74" width="12" height="38" rx="2" fill="#94A3B8" stroke="#475569" stroke-width="1"/>
+    <rect x="28.5" y="81" width="9" height="4.5" fill="#9A6B32"/>
+    <rect x="28.5" y="87" width="9" height="4.5" fill="#9A6B32"/>
+    <circle cx="46" cy="154" r="4.2" fill="#9A6B32" stroke="#475569" stroke-width="1.2"/>
+  <line x1="46" y1="154" x2="124" y2="112" stroke="#475569" stroke-width="1.6"/>
+<path d="M 95.6 112.3 L 98.3 136.2 A 4.7 4.7 0 0 0 107.7 135.8 L 108.4 111.7 A 6.4 6.4 0 0 0 95.6 112.3 Z" fill="#16325C"/><circle cx="102.0" cy="112.0" r="6.4" fill="#16325C"/><circle cx="103.0" cy="136.0" r="4.7" fill="#16325C"/>
+<path d="M 98.5 135.8 L 98.9 159.9 A 3.1 3.1 0 0 0 105.1 160.1 L 107.5 136.2 A 4.5 4.5 0 0 0 98.5 135.8 Z" fill="#16325C"/><circle cx="103.0" cy="136.0" r="4.5" fill="#16325C"/><circle cx="102.0" cy="160.0" r="3.1" fill="#16325C"/>
+<ellipse cx="102.0" cy="162.5" rx="5.6" ry="3.2" fill="#16325C"/>
+<path d="M 91.2 75.5 L 90.2 93.6 A 3.8 3.8 0 0 0 97.8 94.4 L 100.8 76.5 A 4.8 4.8 0 0 0 91.2 75.5 Z" fill="#16325C"/><circle cx="96.0" cy="76.0" r="4.8" fill="#16325C"/><circle cx="94.0" cy="94.0" r="3.8" fill="#16325C"/>
+<path d="M 90.3 94.4 L 93.1 112.3 A 2.9 2.9 0 0 0 98.9 111.7 L 97.7 93.6 A 3.7 3.7 0 0 0 90.3 94.4 Z" fill="#16325C"/><circle cx="94.0" cy="94.0" r="3.7" fill="#16325C"/><circle cx="96.0" cy="112.0" r="2.9" fill="#16325C"/>
+<circle cx="96.0" cy="112.0" r="3.4" fill="#16325C"/>
+<path d="M 96.0 76.0 Q 99.3 95.8 100.8 112.0 L 119.2 112.0 Q 120.7 95.8 124.0 76.0 Q 110.0 71.0 96.0 76.0 Z" fill="#16325C"/><ellipse cx="110.0" cy="112.0" rx="9.2" ry="6.0" fill="#16325C"/>
+<path d="M 114.2 76.0 L 113.4 60.0 A 3.4 3.4 0 0 0 106.6 60.0 L 105.8 76.0 A 4.2 4.2 0 0 0 114.2 76.0 Z" fill="#16325C"/><circle cx="110.0" cy="76.0" r="4.2" fill="#16325C"/><circle cx="110.0" cy="60.0" r="3.4" fill="#16325C"/>
+<circle cx="110.0" cy="60.0" r="8.2" fill="#16325C"/>
+<path d="M 111.4 111.7 L 112.2 135.8 A 4.8 4.8 0 0 0 121.8 136.2 L 124.6 112.3 A 6.6 6.6 0 0 0 111.4 111.7 Z" fill="#16325C"/><circle cx="118.0" cy="112.0" r="6.6" fill="#16325C"/><circle cx="117.0" cy="136.0" r="4.8" fill="#16325C"/>
+<path d="M 112.4 136.2 L 114.8 160.1 A 3.2 3.2 0 0 0 121.2 159.9 L 121.6 135.8 A 4.6 4.6 0 0 0 112.4 136.2 Z" fill="#16325C"/><circle cx="117.0" cy="136.0" r="4.6" fill="#16325C"/><circle cx="118.0" cy="160.0" r="3.2" fill="#16325C"/>
+<ellipse cx="118.0" cy="162.5" rx="5.6" ry="3.2" fill="#16325C"/>
+<path d="M 119.0 76.6 L 122.1 94.4 A 3.9 3.9 0 0 0 129.9 93.6 L 129.0 75.4 A 5.0 5.0 0 0 0 119.0 76.6 Z" fill="#16325C"/><circle cx="124.0" cy="76.0" r="5.0" fill="#16325C"/><circle cx="126.0" cy="94.0" r="3.9" fill="#16325C"/>
+<path d="M 122.2 93.6 L 121.0 111.7 A 3.0 3.0 0 0 0 127.0 112.3 L 129.8 94.4 A 3.8 3.8 0 0 0 122.2 93.6 Z" fill="#16325C"/><circle cx="126.0" cy="94.0" r="3.8" fill="#16325C"/><circle cx="124.0" cy="112.0" r="3.0" fill="#16325C"/>
+<circle cx="124.0" cy="112.0" r="3.6" fill="#16325C"/>
+
+    <path d="M 130.0 110.0 Q 137.0 89.8 156.0 80.0" fill="none" stroke="#C2186A" stroke-width="2.3" stroke-linecap="round"/>
+    <polygon points="156.0,80.0 152.0,85.9 148.9,79.8" fill="#C2186A"/>
+  
+        </g>
+      
+
+        <g>
+          <rect x="224" y="24" width="176" height="156" rx="10" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.2"/>
+          <rect x="232" y="31" width="54" height="15" rx="7.5" fill="#16325C"/>
+          <text x="259" y="41.5" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="8.0" font-weight="700" fill="#FFFFFF">2. FINAL</text>
+          <line x1="234" y1="164" x2="390" y2="164" stroke="#CBD5E1" stroke-width="1.6" stroke-linecap="round"/>
+          
+    <rect x="256" y="50" width="4" height="114" fill="#475569"/>
+    <rect x="248" y="161" width="24" height="3.2" rx="1.5" fill="#475569"/>
+    <rect x="239" y="74" width="12" height="38" rx="2" fill="#94A3B8" stroke="#475569" stroke-width="1"/>
+    <rect x="240.5" y="81" width="9" height="4.5" fill="#9A6B32"/>
+    <rect x="240.5" y="87" width="9" height="4.5" fill="#9A6B32"/>
+    <circle cx="258" cy="154" r="4.2" fill="#9A6B32" stroke="#475569" stroke-width="1.2"/>
+  <line x1="258" y1="154" x2="372" y2="74" stroke="#475569" stroke-width="1.6"/>
+<path d="M 307.6 112.3 L 310.3 136.2 A 4.7 4.7 0 0 0 319.7 135.8 L 320.4 111.7 A 6.4 6.4 0 0 0 307.6 112.3 Z" fill="#16325C"/><circle cx="314.0" cy="112.0" r="6.4" fill="#16325C"/><circle cx="315.0" cy="136.0" r="4.7" fill="#16325C"/>
+<path d="M 310.5 135.8 L 310.9 159.9 A 3.1 3.1 0 0 0 317.1 160.1 L 319.5 136.2 A 4.5 4.5 0 0 0 310.5 135.8 Z" fill="#16325C"/><circle cx="315.0" cy="136.0" r="4.5" fill="#16325C"/><circle cx="314.0" cy="160.0" r="3.1" fill="#16325C"/>
+<ellipse cx="314.0" cy="162.5" rx="5.6" ry="3.2" fill="#16325C"/>
+<path d="M 303.2 75.5 L 302.2 93.6 A 3.8 3.8 0 0 0 309.8 94.4 L 312.8 76.5 A 4.8 4.8 0 0 0 303.2 75.5 Z" fill="#16325C"/><circle cx="308.0" cy="76.0" r="4.8" fill="#16325C"/><circle cx="306.0" cy="94.0" r="3.8" fill="#16325C"/>
+<path d="M 302.3 94.4 L 305.1 112.3 A 2.9 2.9 0 0 0 310.9 111.7 L 309.7 93.6 A 3.7 3.7 0 0 0 302.3 94.4 Z" fill="#16325C"/><circle cx="306.0" cy="94.0" r="3.7" fill="#16325C"/><circle cx="308.0" cy="112.0" r="2.9" fill="#16325C"/>
+<circle cx="308.0" cy="112.0" r="3.4" fill="#16325C"/>
+<path d="M 308.0 76.0 Q 311.3 95.8 312.8 112.0 L 331.2 112.0 Q 332.7 95.8 336.0 76.0 Q 322.0 71.0 308.0 76.0 Z" fill="#16325C"/><ellipse cx="322.0" cy="112.0" rx="9.2" ry="6.0" fill="#16325C"/>
+<path d="M 326.2 76.0 L 325.4 60.0 A 3.4 3.4 0 0 0 318.6 60.0 L 317.8 76.0 A 4.2 4.2 0 0 0 326.2 76.0 Z" fill="#16325C"/><circle cx="322.0" cy="76.0" r="4.2" fill="#16325C"/><circle cx="322.0" cy="60.0" r="3.4" fill="#16325C"/>
+<circle cx="322.0" cy="60.0" r="8.2" fill="#16325C"/>
+<path d="M 323.4 111.7 L 324.2 135.8 A 4.8 4.8 0 0 0 333.8 136.2 L 336.6 112.3 A 6.6 6.6 0 0 0 323.4 111.7 Z" fill="#16325C"/><circle cx="330.0" cy="112.0" r="6.6" fill="#16325C"/><circle cx="329.0" cy="136.0" r="4.8" fill="#16325C"/>
+<path d="M 324.4 136.2 L 326.8 160.1 A 3.2 3.2 0 0 0 333.2 159.9 L 333.6 135.8 A 4.6 4.6 0 0 0 324.4 136.2 Z" fill="#16325C"/><circle cx="329.0" cy="136.0" r="4.6" fill="#16325C"/><circle cx="330.0" cy="160.0" r="3.2" fill="#16325C"/>
+<ellipse cx="330.0" cy="162.5" rx="5.6" ry="3.2" fill="#16325C"/>
+<path d="M 336.0 81.0 L 354.0 79.9 A 3.9 3.9 0 0 0 354.0 72.1 L 336.0 71.0 A 5.0 5.0 0 0 0 336.0 81.0 Z" fill="#16325C"/><circle cx="336.0" cy="76.0" r="5.0" fill="#16325C"/><circle cx="354.0" cy="76.0" r="3.9" fill="#16325C"/>
+<path d="M 354.4 79.8 L 372.3 77.0 A 3.0 3.0 0 0 0 371.7 71.0 L 353.6 72.2 A 3.8 3.8 0 0 0 354.4 79.8 Z" fill="#16325C"/><circle cx="354.0" cy="76.0" r="3.8" fill="#16325C"/><circle cx="372.0" cy="74.0" r="3.0" fill="#16325C"/>
+<circle cx="372.0" cy="74.0" r="3.6" fill="#16325C"/>
+        </g>
+      
+  
+        <g>
+          <circle cx="206" cy="102" r="12" fill="#FCE7F3"/>
+          
+    <path d="M 196.0 102.0 L 217.0 102.0" fill="none" stroke="#C2186A" stroke-width="2.3" stroke-linecap="round"/>
+    <polygon points="217.0,102.0 210.8,105.4 210.8,98.6" fill="#C2186A"/>
+  
+        </g>
+      
+</svg>

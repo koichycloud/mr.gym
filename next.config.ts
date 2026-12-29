@@ -13,6 +13,10 @@ const withPWA = withPWAInit({
 });
 
 const nextConfig: NextConfig = {
+  serverExternalPackages: ["sharp"],
+  outputFileTracingIncludes: {
+    "/*": ["./node_modules/sharp/**/*", "./node_modules/@img/**/*"],
+  },
   turbopack: {}, // Required for Next.js 16+ compatibility with next-pwa webpack plugin
   async headers() {
     return [

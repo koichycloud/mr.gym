@@ -3,15 +3,25 @@
 import { useState, useEffect } from "react";
 import {
   AlertTriangle,
+  ArrowRight,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Clock,
   Dumbbell,
   Edit3,
+  Eye,
   Info,
   Layers,
+  X,
 } from "lucide-react";
+import {
+  explainRpeScale,
+  explainTempoCode,
+  ILLUSTRATION_FALLBACK_LABEL,
+  resolveExerciseIllustrationByUuid,
+  type ExerciseIllustrationResolution,
+} from "@/lib/exercise-illustrations";
 import type {
   NormalizedExercise,
   NormalizedSession,
@@ -45,6 +55,22 @@ export default function ProposalTrainingSection({
     return firstSession ? { [firstSession.id]: true } : {};
   });
   const [openExerciseDetails, setOpenExerciseDetails] = useState<Record<string, boolean>>({});
+  const [zoomedExercise, setZoomedExercise] = useState<{
+    ejercicio: NormalizedExercise;
+    illustration: ExerciseIllustrationResolution;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!zoomedExercise) return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        ev.stopPropagation();
+        setZoomedExercise(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [zoomedExercise]);
 
   useEffect(() => {
     setOpenLevel(training.defaultOpenLevel);
@@ -109,14 +135,18 @@ export default function ProposalTrainingSection({
           {sesion.ejercicios.map((ej) => {
             const exKey = `${sesion.id}-ex-${ej.index}`;
             const hasSecondary = Boolean(
-              ej.instrucciones || ej.observaciones || ej.variante
+              ej.observaciones || ej.variante
             );
             const isDetailOpen = Boolean(openExerciseDetails[exKey]);
+            const illustration = resolveExerciseIllustrationByUuid(ej.ejercicioId);
+            const rpeInfo = explainRpeScale(ej.rpe);
+            const tempoInfo = explainTempoCode(ej.tempo);
 
             return (
               <div
                 key={exKey}
-                className="rounded-xl border border-base-200 bg-base-100 p-3 space-y-2 shadow-xs min-w-0"
+                className="rounded-xl border border-base-200 bg-base-100 p-3 space-y-2.5 shadow-xs min-w-0"
+                data-testid={`exercise-card-mobile-${ej.index}`}
               >
                 <div className="flex items-start justify-between gap-2 min-w-0">
                   <div className="min-w-0 space-y-1">
@@ -124,11 +154,6 @@ export default function ProposalTrainingSection({
                       <span className="font-bold text-sm text-base-content leading-snug break-words">
                         {ej.nombre}
                       </span>
-                      {ej.ejercicioId && (
-                        <span className="badge badge-ghost badge-xs font-mono text-[10px] text-primary">
-                          catálogo
-                        </span>
-                      )}
                     </div>
                     <span className="inline-block text-[11px] font-medium text-base-content/70 break-words">
                       {ej.grupoMuscular}
@@ -153,7 +178,41 @@ export default function ProposalTrainingSection({
                   )}
                 </div>
 
-                {/* Parámetros prescritos: Series, Repeticiones, Descanso, Tempo y RPE */}
+                {/* Ilustración vectorial proporcional */}
+                {illustration.status === "validated" ? (
+                  <button
+                    type="button"
+                    onClick={() => setZoomedExercise({ ejercicio: ej, illustration })}
+                    className="w-full rounded-xl border border-base-200 bg-white p-2 text-left transition hover:border-primary/40 focus:outline-none focus:ring-2 focus:ring-primary/30"
+                    aria-label={`Ver movimiento de ${ej.nombre}`}
+                  >
+                    <img
+                      src={illustration.entry.svgPath}
+                      alt={`${ej.nombre} — Posición inicial y final`}
+                      className="w-full h-auto max-h-36 object-contain mx-auto"
+                      loading="lazy"
+                    />
+                    <span className="mt-1 flex items-center justify-between text-[10px] font-semibold text-base-content/70">
+                      <span className="truncate">{illustration.entry.equipoUtilizado}</span>
+                      <span className="text-primary flex items-center gap-1 shrink-0 ml-2">
+                        <Eye className="w-3 h-3" /> Ver movimiento
+                      </span>
+                    </span>
+                  </button>
+                ) : (
+                  <div className="rounded-xl border border-dashed border-base-300 bg-base-200/35 px-3 py-2 text-[11px] font-medium text-base-content/70 flex items-center justify-between gap-2">
+                    <span>{ILLUSTRATION_FALLBACK_LABEL}</span>
+                    <button
+                      type="button"
+                      onClick={() => setZoomedExercise({ ejercicio: ej, illustration })}
+                      className="btn btn-ghost btn-xs text-primary font-semibold gap-1"
+                    >
+                      <Eye className="w-3 h-3" /> Ver movimiento
+                    </button>
+                  </div>
+                )}
+
+                {/* Parámetros prescritos: Series, Repeticiones, Descanso, RPE explicado y Tempo */}
                 <div className="grid grid-cols-3 gap-1.5 text-center text-[11px]">
                   <div className="rounded-lg bg-primary/10 px-2 py-1.5 min-w-0">
                     <span className="block text-[10px] opacity-70">Series</span>
@@ -173,94 +232,104 @@ export default function ProposalTrainingSection({
                   </div>
                 </div>
 
-                {(ej.tempo || ej.rpe !== null) && (
-                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                    {ej.tempo && (
-                      <span className="badge badge-outline badge-xs font-medium py-2">
-                        Tempo: {ej.tempo}
+                {(rpeInfo || tempoInfo) && (
+                  <div className="flex flex-col gap-1 text-[11px]">
+                    {rpeInfo && (
+                      <span className="badge badge-ghost badge-xs font-semibold py-2.5 h-auto text-left whitespace-normal justify-start">
+                        RPE {rpeInfo.value} · {rpeInfo.formatted}
                       </span>
                     )}
-                    {ej.rpe !== null && (
-                      <span className="badge badge-ghost badge-xs font-semibold py-2">
-                        RPE: {ej.rpe}
+                    {tempoInfo && (
+                      <span className="badge badge-outline badge-xs font-medium py-2.5 h-auto text-left whitespace-normal justify-start">
+                        Tempo: {tempoInfo.raw} · {tempoInfo.explanation}
                       </span>
                     )}
                   </div>
                 )}
 
-                  {/* Indicadores metodológicos del ejercicio (solo si existen en datos persistidos) */}
-                  {(ej.sistemaLabel || ej.esTrabajoComplementario) && (
-                    <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                      {ej.sistemaLabel && (
-                        <span className="badge badge-secondary badge-outline badge-xs font-semibold">
-                          {ej.sistemaLabel}
-                          {ej.grupoMetodoId ? ` (${ej.grupoMetodoId})` : ""}
-                        </span>
-                      )}
-                      {ej.esTrabajoComplementario && (
-                        <span className="badge badge-ghost badge-xs text-[10px]">
-                          Trabajo complementario
-                        </span>
-                      )}
-                    </div>
-                  )}
+                {ej.instrucciones && (
+                  <p className="rounded-lg bg-base-200/40 px-2.5 py-2 text-[11px] text-base-content/85 break-words">
+                    <strong className="text-primary">Técnica:</strong> {ej.instrucciones}
+                  </p>
+                )}
 
-                  {ej.seriesProgresion.length > 0 && (
-                    <div className="rounded-lg bg-base-200/45 border border-base-200 p-2 space-y-1">
-                      <span className="text-[10px] font-bold uppercase text-primary block">
-                        Progresión por serie
+                {/* Indicadores metodológicos del ejercicio (solo si existen en datos persistidos) */}
+                {(ej.sistemaLabel || ej.esTrabajoComplementario) && (
+                  <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                    {ej.sistemaLabel && (
+                      <span className="badge badge-secondary badge-outline badge-xs font-semibold">
+                        {ej.sistemaLabel}
+                        {ej.grupoMetodoId ? ` (${ej.grupoMetodoId})` : ""}
                       </span>
-                      <div className="space-y-1">
-                        {ej.seriesProgresion.map((sp) => (
-                          <div
-                            key={`${exKey}-sp-${sp.numeroSerie}`}
-                            className="flex flex-wrap items-center justify-between gap-1 text-[10px] bg-base-100 rounded px-2 py-1"
-                          >
-                            <strong className="text-primary">S{sp.numeroSerie}:</strong>
-                            <span>{sp.repeticiones} reps</span>
-                            <span className="text-base-content/75">{sp.cargaRelativa}</span>
-                            <span>{sp.descansoSegundos}s</span>
-                            {sp.intensidadRpe !== null && (
-                              <span className="font-semibold">RPE {sp.intensidadRpe}</span>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
+                    )}
+                    {ej.esTrabajoComplementario && (
+                      <span className="badge badge-ghost badge-xs text-[10px]">
+                        Trabajo complementario
+                      </span>
+                    )}
+                  </div>
+                )}
 
+                {ej.seriesProgresion.length > 0 && (
+                  <div className="rounded-lg bg-base-200/45 border border-base-200 p-2 space-y-1">
+                    <span className="text-[10px] font-bold uppercase text-primary block">
+                      Progresión por serie
+                    </span>
+                    <div className="space-y-1">
+                      {ej.seriesProgresion.map((sp) => (
+                        <div
+                          key={`${exKey}-sp-${sp.numeroSerie}`}
+                          className="flex flex-wrap items-center justify-between gap-1 text-[10px] bg-base-100 rounded px-2 py-1"
+                        >
+                          <strong className="text-primary">S{sp.numeroSerie}:</strong>
+                          <span>{sp.repeticiones} reps</span>
+                          <span className="text-base-content/75">{sp.cargaRelativa}</span>
+                          <span>{sp.descansoSegundos}s</span>
+                          {sp.intensidadRpe !== null && (
+                            <span className="font-semibold">RPE {sp.intensidadRpe}</span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setZoomedExercise({ ejercicio: ej, illustration })}
+                    className="btn btn-outline btn-primary btn-xs min-h-[36px] flex-1 font-bold gap-1"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    Ver movimiento
+                  </button>
                   {hasSecondary && (
-                  <div>
                     <button
                       type="button"
                       onClick={() => toggleExerciseDetail(exKey)}
-                      className="btn btn-ghost btn-xs px-2 min-h-[36px] w-full justify-between text-primary font-semibold"
+                      className="btn btn-ghost btn-xs px-2 min-h-[36px] text-primary font-semibold gap-1"
                     >
-                      <span>{isDetailOpen ? "Ocultar indicaciones" : "Ver indicaciones y técnica"}</span>
+                      <span>{isDetailOpen ? "Ocultar notas" : "Notas"}</span>
                       {isDetailOpen ? (
                         <ChevronUp className="w-3.5 h-3.5" />
                       ) : (
                         <ChevronDown className="w-3.5 h-3.5" />
                       )}
                     </button>
-                    {isDetailOpen && (
-                      <div className="mt-1.5 rounded-lg bg-base-200/50 p-2.5 text-xs text-base-content/85 space-y-1 break-words">
-                        {ej.instrucciones && (
-                          <p className="break-words">
-                            <strong>Indicaciones:</strong> {ej.instrucciones}
-                          </p>
-                        )}
-                        {ej.observaciones && (
-                          <p className="break-words">
-                            <strong>Notas:</strong> {ej.observaciones}
-                          </p>
-                        )}
-                        {ej.variante && (
-                          <p className="break-words">
-                            <strong>Variante:</strong> {ej.variante}
-                          </p>
-                        )}
-                      </div>
+                  )}
+                </div>
+
+                {isDetailOpen && hasSecondary && (
+                  <div className="rounded-lg bg-base-200/50 p-2.5 text-xs text-base-content/85 space-y-1 break-words">
+                    {ej.observaciones && (
+                      <p className="break-words">
+                        <strong>Notas:</strong> {ej.observaciones}
+                      </p>
+                    )}
+                    {ej.variante && (
+                      <p className="break-words">
+                        <strong>Variante:</strong> {ej.variante}
+                      </p>
                     )}
                   </div>
                 )}
@@ -269,16 +338,14 @@ export default function ProposalTrainingSection({
           })}
         </div>
 
-        {/* Vista escritorio (>= md): lista estructurada sin recortes ni overflow */}
+        {/* Vista escritorio (>= md): lista estructurada con ilustración proporcional sin recortes */}
         <div className="hidden md:block rounded-xl border border-base-200 bg-base-100 overflow-hidden" data-testid="exercises-desktop-list">
           <div className="divide-y divide-base-200">
-            <div className="grid grid-cols-12 gap-2 px-3.5 py-2 bg-base-200/60 text-[11px] font-bold uppercase tracking-wider text-base-content/70">
-              <div className="col-span-4">Ejercicio / Enfoque</div>
-              <div className="col-span-1 text-center">Series</div>
-              <div className="col-span-2 text-center">Reps</div>
-              <div className="col-span-1 text-center">Desc.</div>
-              <div className="col-span-2 text-center">Tempo / RPE</div>
-              <div className="col-span-2 text-right">Detalle</div>
+            <div className="grid grid-cols-12 gap-3 px-3.5 py-2 bg-base-200/60 text-[11px] font-bold uppercase tracking-wider text-base-content/70">
+              <div className="col-span-3">Ilustración</div>
+              <div className="col-span-4">Ejercicio y técnica</div>
+              <div className="col-span-3">Prescripción y esfuerzo</div>
+              <div className="col-span-2 text-right">Acciones</div>
             </div>
 
             {sesion.ejercicios.map((ej) => {
@@ -287,26 +354,58 @@ export default function ProposalTrainingSection({
                 ej.instrucciones || ej.observaciones || ej.variante
               );
               const isDetailOpen = Boolean(openExerciseDetails[exKey]);
+              const illustration = resolveExerciseIllustrationByUuid(ej.ejercicioId);
+              const rpeInfo = explainRpeScale(ej.rpe);
+              const tempoInfo = explainTempoCode(ej.tempo);
 
               return (
-                <div key={exKey} className="px-3.5 py-2.5 hover:bg-base-200/20 transition-colors">
-                  <div className="grid grid-cols-12 gap-2 items-center text-xs">
-                    <div className="col-span-4 min-w-0">
+                <div
+                  key={exKey}
+                  className="px-3.5 py-3 hover:bg-base-200/20 transition-colors"
+                  data-testid={`exercise-card-desktop-${ej.index}`}
+                >
+                  <div className="grid grid-cols-12 gap-3 items-center text-xs">
+                    <div className="col-span-3 min-w-0">
+                      {illustration.status === "validated" ? (
+                        <button
+                          type="button"
+                          onClick={() => setZoomedExercise({ ejercicio: ej, illustration })}
+                          className="w-full rounded-lg border border-base-200 bg-white p-1 hover:border-primary/50 transition block"
+                          aria-label={`Ampliar ilustración de ${ej.nombre}`}
+                        >
+                          <img
+                            src={illustration.entry.svgPath}
+                            alt={`${ej.nombre} — Posición inicial y final`}
+                            className="w-full h-24 object-contain mx-auto"
+                            loading="lazy"
+                          />
+                        </button>
+                      ) : (
+                        <div className="w-full h-24 rounded-lg border border-dashed border-base-300 bg-base-200/40 flex items-center justify-center px-2 text-center text-[11px] font-medium text-base-content/65">
+                          {ILLUSTRATION_FALLBACK_LABEL}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="col-span-4 min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="font-bold text-base-content break-words">
+                        <span className="font-bold text-sm text-base-content break-words">
                           {ej.nombre}
                         </span>
-                        {ej.ejercicioId && (
-                          <span className="badge badge-ghost badge-xs font-mono text-[9px] text-primary">
-                            catálogo
-                          </span>
-                        )}
                       </div>
-                      <span className="text-[11px] text-base-content/65 block break-words">
+                      <span className="text-[11px] font-semibold text-base-content/70 block break-words">
                         {ej.grupoMuscular}
+                        {illustration.status === "validated"
+                          ? ` · ${illustration.entry.equipoUtilizado}`
+                          : ""}
                       </span>
+                      {ej.instrucciones && (
+                        <p className="text-[11px] text-base-content/80 line-clamp-2 break-words">
+                          {ej.instrucciones}
+                        </p>
+                      )}
                       {(ej.sistemaLabel || ej.esTrabajoComplementario) && (
-                        <div className="flex flex-wrap items-center gap-1 mt-1">
+                        <div className="flex flex-wrap items-center gap-1 pt-0.5">
                           {ej.sistemaLabel && (
                             <span className="badge badge-secondary badge-outline badge-xs text-[10px]">
                               {ej.sistemaLabel}
@@ -321,97 +420,69 @@ export default function ProposalTrainingSection({
                         </div>
                       )}
                     </div>
-                    <div className="col-span-1 text-center font-black text-primary">
-                      {ej.series}
-                    </div>
-                    <div className="col-span-2 text-center font-medium break-words">
-                      {ej.repeticiones}
-                    </div>
-                    <div className="col-span-1 text-center text-base-content/80">
-                      {ej.descansoSegundos !== null ? `${ej.descansoSegundos}s` : "60s"}
-                    </div>
-                    <div className="col-span-2 text-center flex flex-wrap justify-center gap-1">
-                      {ej.tempo && (
-                        <span className="badge badge-outline badge-xs">{ej.tempo}</span>
-                      )}
-                      {ej.rpe !== null && (
-                        <span className="badge badge-ghost badge-xs font-semibold">
-                          RPE {ej.rpe}
-                        </span>
-                      )}
-                      {!ej.tempo && ej.rpe === null && (
-                        <span className="opacity-50">—</span>
-                      )}
-                    </div>
-                    <div className="col-span-2 flex items-center justify-end gap-1">
-                        {/* Indicadores metodológicos del ejercicio (solo si existen en datos persistidos) */}
-                  {(ej.sistemaLabel || ej.esTrabajoComplementario) && (
-                    <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                      {ej.sistemaLabel && (
-                        <span className="badge badge-secondary badge-outline badge-xs font-semibold">
-                          {ej.sistemaLabel}
-                          {ej.grupoMetodoId ? ` (${ej.grupoMetodoId})` : ""}
-                        </span>
-                      )}
-                      {ej.esTrabajoComplementario && (
-                        <span className="badge badge-ghost badge-xs text-[10px]">
-                          Trabajo complementario
-                        </span>
-                      )}
-                    </div>
-                  )}
 
-                  {ej.seriesProgresion.length > 0 && (
-                    <div className="rounded-lg bg-base-200/45 border border-base-200 p-2 space-y-1">
-                      <span className="text-[10px] font-bold uppercase text-primary block">
-                        Progresión por serie
-                      </span>
-                      <div className="space-y-1">
-                        {ej.seriesProgresion.map((sp) => (
-                          <div
-                            key={`${exKey}-sp-${sp.numeroSerie}`}
-                            className="flex flex-wrap items-center justify-between gap-1 text-[10px] bg-base-100 rounded px-2 py-1"
-                          >
-                            <strong className="text-primary">S{sp.numeroSerie}:</strong>
-                            <span>{sp.repeticiones} reps</span>
-                            <span className="text-base-content/75">{sp.cargaRelativa}</span>
-                            <span>{sp.descansoSegundos}s</span>
-                            {sp.intensidadRpe !== null && (
-                              <span className="font-semibold">RPE {sp.intensidadRpe}</span>
-                            )}
-                          </div>
-                        ))}
+                    <div className="col-span-3 min-w-0 space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                        <span className="badge badge-primary badge-outline badge-xs font-bold py-2">
+                          {ej.series} series
+                        </span>
+                        <span className="badge badge-ghost badge-xs font-semibold py-2">
+                          {ej.repeticiones} reps
+                        </span>
+                        <span className="badge badge-ghost badge-xs font-semibold py-2">
+                          {ej.descansoSegundos !== null ? `${ej.descansoSegundos}s` : "60s"} desc.
+                        </span>
                       </div>
+                      {rpeInfo && (
+                        <p className="text-[11px] font-semibold text-base-content/85 break-words">
+                          RPE {rpeInfo.value} · {rpeInfo.formatted}
+                        </p>
+                      )}
+                      {tempoInfo && (
+                        <p className="text-[11px] text-base-content/75 break-words">
+                          Tempo: {tempoInfo.raw} · {tempoInfo.explanation}
+                        </p>
+                      )}
                     </div>
-                  )}
 
-                  {hasSecondary && (
-                        <button
-                          type="button"
-                          onClick={() => toggleExerciseDetail(exKey)}
-                          className="btn btn-ghost btn-xs min-h-[32px] text-primary font-semibold gap-1"
-                        >
-                          <Info className="w-3.5 h-3.5" />
-                          {isDetailOpen ? "Ocultar" : "Técnica"}
-                        </button>
-                      )}
-                      {viewerRole === "trainer" && onEditExercise && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onEditExercise({
-                              nivelIdx: nivelIdxInArray,
-                              rutinaIdx: sesion.index,
-                              ejercicioIdx: ej.index,
-                              ejercicio: ej,
-                            })
-                          }
-                          className="btn btn-ghost btn-xs min-h-[32px] min-w-[32px] text-primary"
-                          title="Ajustar ejercicio"
-                        >
-                          <Edit3 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
+                    <div className="col-span-2 flex flex-col items-end gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setZoomedExercise({ ejercicio: ej, illustration })}
+                        className="btn btn-outline btn-primary btn-xs min-h-[32px] font-bold gap-1"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        Ver movimiento
+                      </button>
+                      <div className="flex items-center gap-1">
+                        {hasSecondary && (
+                          <button
+                            type="button"
+                            onClick={() => toggleExerciseDetail(exKey)}
+                            className="btn btn-ghost btn-xs min-h-[32px] text-primary font-semibold gap-1"
+                          >
+                            <Info className="w-3.5 h-3.5" />
+                            {isDetailOpen ? "Ocultar" : "Detalle"}
+                          </button>
+                        )}
+                        {viewerRole === "trainer" && onEditExercise && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onEditExercise({
+                                nivelIdx: nivelIdxInArray,
+                                rutinaIdx: sesion.index,
+                                ejercicioIdx: ej.index,
+                                ejercicio: ej,
+                              })
+                            }
+                            className="btn btn-ghost btn-xs min-h-[32px] min-w-[32px] text-primary"
+                            title="Ajustar ejercicio"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
 
@@ -904,6 +975,151 @@ export default function ProposalTrainingSection({
                 </div>
               );
             })}
+          </div>
+        </div>
+      )}
+
+      {/* Modal de detalle ampliado del ejercicio ("Ver movimiento") */}
+      {zoomedExercise && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center p-3 sm:p-4 bg-black/75 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Detalle de movimiento: ${zoomedExercise.ejercicio.nombre}`}
+          data-testid="exercise-illustration-modal"
+          onClick={(e) => {
+            e.stopPropagation();
+            if (e.target === e.currentTarget) setZoomedExercise(null);
+          }}
+        >
+          <div
+            className="bg-base-100 border border-base-200 rounded-2xl max-w-2xl w-full max-h-[92vh] overflow-y-auto shadow-2xl p-4 sm:p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <span className="badge badge-primary badge-xs font-bold mb-1">
+                  {zoomedExercise.ejercicio.grupoMuscular}
+                </span>
+                <h4 className="font-black text-base sm:text-lg text-base-content break-words">
+                  {zoomedExercise.ejercicio.nombre}
+                </h4>
+              </div>
+              <button
+                type="button"
+                onClick={() => setZoomedExercise(null)}
+                className="btn btn-ghost btn-sm btn-circle shrink-0"
+                aria-label="Cerrar vista ampliada"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {zoomedExercise.illustration.status === "validated" ? (
+              <div className="space-y-3">
+                <div className="rounded-2xl border border-base-200 bg-white p-2.5 sm:p-4">
+                  <img
+                    src={zoomedExercise.illustration.entry.svgPath}
+                    alt={`${zoomedExercise.ejercicio.nombre} — Posición inicial y final`}
+                    className="w-full h-auto max-h-[42vh] object-contain mx-auto"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                  <div className="rounded-xl border border-base-200 bg-base-200/35 p-3">
+                    <span className="font-bold text-warning-content uppercase text-[10px] block mb-1">
+                      1. Posición inicial
+                    </span>
+                    <p className="text-base-content/90 break-words">
+                      {zoomedExercise.illustration.entry.posicionInicial}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-base-200 bg-base-200/35 p-3">
+                    <span className="font-bold text-primary uppercase text-[10px] block mb-1">
+                      2. Posición final
+                    </span>
+                    <p className="text-base-content/90 break-words">
+                      {zoomedExercise.illustration.entry.posicionFinal}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-base-200 bg-base-200/25 p-3 space-y-1.5 text-xs">
+                  <p className="break-words">
+                    <strong>Equipo utilizado:</strong>{" "}
+                    {zoomedExercise.illustration.entry.equipoUtilizado}
+                  </p>
+                  <p className="break-words flex items-start gap-1.5">
+                    <ArrowRight className="w-3.5 h-3.5 text-secondary shrink-0 mt-0.5" />
+                    <span>
+                      <strong>Dirección del movimiento:</strong>{" "}
+                      {zoomedExercise.illustration.entry.direccionMovimiento}
+                    </span>
+                  </p>
+                  <p className="break-words text-base-content/85">
+                    <strong>Explicación sencilla:</strong>{" "}
+                    {zoomedExercise.illustration.entry.indicacionesVisuales}
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-xl border border-dashed border-base-300 bg-base-200/40 p-6 text-center space-y-1.5">
+                <p className="font-bold text-sm text-base-content">
+                  {ILLUSTRATION_FALLBACK_LABEL}
+                </p>
+                <p className="text-xs text-base-content/70">
+                  Seguimos preparando la guía gráfica específica para este movimiento.
+                </p>
+              </div>
+            )}
+
+            <div className="rounded-xl border border-base-200 bg-base-100 p-3 space-y-1.5 text-xs">
+              <div className="flex flex-wrap gap-2 font-semibold">
+                <span className="badge badge-primary badge-outline badge-sm">
+                  {zoomedExercise.ejercicio.series} series
+                </span>
+                <span className="badge badge-ghost badge-sm">
+                  {zoomedExercise.ejercicio.repeticiones} repeticiones
+                </span>
+                <span className="badge badge-ghost badge-sm">
+                  Descanso: {zoomedExercise.ejercicio.descansoSegundos ?? 60} s
+                </span>
+              </div>
+              {(() => {
+                const rpe = explainRpeScale(zoomedExercise.ejercicio.rpe);
+                const tempo = explainTempoCode(zoomedExercise.ejercicio.tempo);
+                return (
+                  <>
+                    {rpe && (
+                      <p className="text-base-content/85">
+                        <strong>{rpe.formatted}:</strong> {rpe.shortNote}
+                      </p>
+                    )}
+                    {tempo && (
+                      <p className="text-base-content/80">
+                        <strong>Tempo ({tempo.raw}):</strong> {tempo.explanation}
+                      </p>
+                    )}
+                    {zoomedExercise.ejercicio.instrucciones && (
+                      <p className="text-base-content/85 break-words">
+                        <strong>Indicaciones técnicas:</strong>{" "}
+                        {zoomedExercise.ejercicio.instrucciones}
+                      </p>
+                    )}
+                  </>
+                );
+              })()}
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setZoomedExercise(null)}
+                className="btn btn-primary btn-sm min-h-[40px] px-5 font-bold"
+              >
+                Cerrar
+              </button>
+            </div>
           </div>
         </div>
       )}

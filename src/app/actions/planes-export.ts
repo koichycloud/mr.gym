@@ -5,8 +5,8 @@ import { requireAuth, requirePermission } from "@/lib/auth-utils";
 import { z } from "zod";
 import { logAction } from "@/lib/audit";
 import {
-  generateTrainingPlanPDF,
-  generateNutritionPlanPDF,
+  renderTrainingPlanPDF,
+  renderNutritionPlanPDF,
   sanitizeFilename,
   TrainingPlanPDFData,
   NutritionPlanPDFData,
@@ -49,7 +49,13 @@ export async function exportarPlanEntrenamientoPDF(input: z.infer<typeof exporta
         socio: { select: { id: true, codigo: true, nombres: true, apellidos: true } },
         entrenador: { select: { id: true, nombres: true, apellidos: true } },
         perfilPlanificacion: {
-          select: { tiempoEntrenando: true, experienciaPrevia: true, nivel: true },
+          select: {
+            tiempoEntrenando: true,
+            experienciaPrevia: true,
+            nivel: true,
+            lesionesReportadas: true,
+            ejerciciosEvitados: true,
+          },
         },
       },
     });
@@ -106,6 +112,8 @@ export async function exportarPlanEntrenamientoPDF(input: z.infer<typeof exporta
       splitSugerido: plan.splitSugerido || contenidoJSON.splitSugerido,
       fechaInicio: plan.fechaInicio ? plan.fechaInicio.toISOString().slice(0, 10) : undefined,
       fechaFin: plan.fechaFin ? plan.fechaFin.toISOString().slice(0, 10) : undefined,
+      lesionesReportadas: plan.perfilPlanificacion?.lesionesReportadas || null,
+      ejerciciosEvitados: plan.perfilPlanificacion?.ejerciciosEvitados || null,
       niveles: niveles.map((n: any, i: number) => {
         const sesList = n.sesiones || n.rutinas || [];
         return {
@@ -130,19 +138,20 @@ export async function exportarPlanEntrenamientoPDF(input: z.infer<typeof exporta
               ? r.agrupacionesMetodologicas
               : null,
             ejercicios: (r.ejercicios || []).map((e: any) => ({
+              ejercicioId: e.ejercicioId || null,
               nombre: e.nombre || e.nombreEjercicio || "Ejercicio",
               grupoMuscular: e.grupoMuscular || "General",
               series: e.series || 3,
               repeticiones: e.repeticiones || "10-12",
               descansoSegundos: e.descansoSegundos || 60,
-              tempo: e.tempo || "2-0-2",
-              rpe: e.rpe || 7,
+              tempo: e.tempo && String(e.tempo).trim() !== "-" ? String(e.tempo) : null,
+              rpe: e.rpe !== undefined && e.rpe !== null && e.rpe !== "" ? Number(e.rpe) : null,
               sistemaEntrenamiento: e.sistemaEntrenamiento || null,
               grupoMetodoId: e.grupoMetodoId || null,
               esTrabajoComplementario: Boolean(e.esTrabajoComplementario),
               indicacionMetodo: e.indicacionMetodo || null,
               seriesProgresion: Array.isArray(e.seriesProgresion) ? e.seriesProgresion : null,
-              instrucciones: e.instrucciones || e.observaciones || "",
+              instrucciones: e.instrucciones || e.observaciones || null,
             })),
           })),
         };
@@ -158,7 +167,7 @@ export async function exportarPlanEntrenamientoPDF(input: z.infer<typeof exporta
       isHistorico: plan.estado === "ARCHIVADO",
     };
 
-    const pdfBuffer = generateTrainingPlanPDF(pdfData, exportOptions);
+    const pdfBuffer = await renderTrainingPlanPDF(pdfData, exportOptions);
     const base64Pdf = pdfBuffer.toString("base64");
     const filename = sanitizeFilename(`Plan_Entrenamiento_${plan.socio.nombres}_${plan.socio.apellidos}_v${plan.version}.pdf`);
 
@@ -193,6 +202,13 @@ export async function exportarPlanAlimentacionPDF(input: z.infer<typeof exportar
       include: {
         socio: { select: { id: true, codigo: true, nombres: true, apellidos: true } },
         entrenador: { select: { id: true, nombres: true, apellidos: true } },
+        perfilPlanificacion: {
+          select: {
+            alergiasDeclaradas: true,
+            alimentosEvitados: true,
+            preferenciaAlimenticia: true,
+          },
+        },
       },
     });
 
@@ -240,6 +256,9 @@ export async function exportarPlanAlimentacionPDF(input: z.infer<typeof exportar
       fechaFin: plan.fechaFin ? plan.fechaFin.toISOString().slice(0, 10) : undefined,
       lineamientosGenerales: Array.isArray(lineamientosGenerales) ? lineamientosGenerales : [String(lineamientosGenerales)],
       recomendacionHidratacion: plan.recomendacionHidratacion || contenidoJSON.recomendacionHidratacion || "Consumir 2.5 L a 3.0 L de agua al día.",
+      alergiasDeclaradas: plan.perfilPlanificacion?.alergiasDeclaradas || null,
+      alimentosEvitados: plan.perfilPlanificacion?.alimentosEvitados || null,
+      preferenciaAlimenticia: plan.perfilPlanificacion?.preferenciaAlimenticia || null,
       objetivosNutricionalesDiarios,
       recetas: recetas.map((r: any) => ({
         idReceta: r.idReceta || "REC-01",
@@ -266,7 +285,7 @@ export async function exportarPlanAlimentacionPDF(input: z.infer<typeof exportar
       isHistorico: plan.estado === "ARCHIVADO",
     };
 
-    const pdfBuffer = generateNutritionPlanPDF(pdfData, exportOptions);
+    const pdfBuffer = await renderNutritionPlanPDF(pdfData, exportOptions);
     const base64Pdf = pdfBuffer.toString("base64");
     const filename = sanitizeFilename(`Plan_Alimentacion_${plan.socio.nombres}_${plan.socio.apellidos}_v${plan.version}.pdf`);
 
