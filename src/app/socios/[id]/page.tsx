@@ -5,7 +5,8 @@ import { getServerSession } from "next-auth/next"
 import { authOptions } from "@/lib/auth"
 import { Suspense } from "react"
 
-// Permite completar la llamada real a Gemini (timeout 90s) + validación y persistencia sin corte prematuro de Vercel
+// Garantiza Node.js Serverless Runtime para Sharp/PDF y tiempo suficiente para Gemini + validación
+export const runtime = "nodejs";
 export const maxDuration = 120;
 
 export default async function SocioDetailPage({ params }: { params: { id: string } }) {
