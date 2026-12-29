@@ -735,7 +735,109 @@ export function formatExperienceDurationText(params: {
   return parts.join(" · ").slice(0, 100);
 }
 
-/** Calcula el trimestre esperado dentro de INICIAL (0–11m) o INTERMEDIO (12–23m). */
+/**
+ * Resuelve de forma determinista y sin solapamientos el trimestre vigente en backend:
+ * - INICIAL: 0–2 -> T1, 3–5 -> T2, 6–8 -> T3, 9–11 -> T4
+ * - INTERMEDIO: 12–14 -> T1, 15–17 -> T2, 18–20 -> T3, 21–23 -> T4
+ * - AVANZADO: null (no utiliza trimestres; utiliza bloqueEspecializacion)
+ * Lanza error si no existen meses fiables dentro del rango del nivel (nunca inventa valores).
+ */
+export function resolveNivelTrimestre(
+  mesesExperiencia: number | null | undefined,
+  nivelTipo: NivelOficialTipo
+): TrimestreOficial | null {
+  if (nivelTipo === "AVANZADO") {
+    return null;
+  }
+
+  if (
+    mesesExperiencia === null ||
+    mesesExperiencia === undefined ||
+    typeof mesesExperiencia !== "number" ||
+    !Number.isFinite(mesesExperiencia) ||
+    mesesExperiencia < 0
+  ) {
+    throw new Error(
+      `No existen meses reales de experiencia fiables para determinar el trimestre del nivel ${nivelTipo}. Solicite evaluación o confirmación explícita del entrenador.`
+    );
+  }
+
+  const m = Math.floor(mesesExperiencia);
+
+  if (nivelTipo === "INICIAL") {
+    if (m <= 2) return 1;
+    if (m <= 5) return 2;
+    if (m <= 8) return 3;
+    if (m <= 11) return 4;
+    throw new Error(
+      `Los meses de experiencia (${m}) exceden el rango de INICIAL (0–11 meses). Requiere confirmación profesional de nivel o trimestre.`
+    );
+  }
+
+  // INTERMEDIO: 12–23 meses inclusive
+  if (m < 12 || m > 23) {
+    throw new Error(
+      `Los meses de experiencia (${m}) están fuera del rango de INTERMEDIO (12–23 meses). Requiere confirmación profesional de nivel o trimestre.`
+    );
+  }
+  if (m <= 14) return 1;
+  if (m <= 17) return 2;
+  if (m <= 20) return 3;
+  return 4;
+}
+
+/**
+ * Construye una justificación determinista de la etapa (trimestre o bloque) resuelta en backend.
+ */
+export function buildStageJustification(params: {
+  nivelTipo: NivelOficialTipo;
+  trimestre?: TrimestreOficial | null;
+  bloqueEspecializacion?: BloqueEspecializacionAvanzado | null;
+  mesesExperiencia?: number | null;
+  origen?: "PLAN_VIGENTE_ACTUAL" | "EVALUACION_INICIAL";
+  inactividadProlongada?: boolean;
+  confirmacionEntrenadorNivel?: boolean;
+}): string {
+  const {
+    nivelTipo,
+    trimestre,
+    bloqueEspecializacion,
+    mesesExperiencia,
+    origen,
+    inactividadProlongada,
+    confirmacionEntrenadorNivel,
+  } = params;
+
+  const baseExp =
+    typeof mesesExperiencia === "number" && Number.isFinite(mesesExperiencia)
+      ? `${Math.floor(mesesExperiencia)} meses reales de experiencia`
+      : confirmacionEntrenadorNivel
+      ? "confirmación técnica del entrenador"
+      : origen === "PLAN_VIGENTE_ACTUAL"
+      ? "plan vigente autorizado"
+      : "evaluación del perfil";
+
+  if (nivelTipo === "AVANZADO") {
+    const bloqueKey = bloqueEspecializacion || "DESARROLLO";
+    const bloqueDef = AVANZADO_BLOQUES[bloqueKey];
+    const reactNote = inactividadProlongada
+      ? " con ajuste conservador por inactividad reciente"
+      : "";
+    return `AVANZADO — Bloque ${bloqueDef.codigoOrden} (${bloqueDef.titulo}) asignado por ${baseExp}${reactNote}: ${bloqueDef.descripcion}`;
+  }
+
+  const q = trimestre || 1;
+  const triDef =
+    nivelTipo === "INICIAL"
+      ? INICIAL_TRIMESTRES[q]
+      : INTERMEDIO_TRIMESTRES[q];
+  const motivo = inactividadProlongada
+    ? `reactivación conservadora tras inactividad prolongada (${baseExp})`
+    : baseExp;
+  return `${nivelTipo} — ${triDef.titulo} (T${q}) asignado por ${motivo}. Resultado esperado: ${triDef.resultadoEsperado}`;
+}
+
+/** Helper de vista previa UI para mostrar trimestre sugerido dentro de formularios interactivos. */
 export function deriveDefaultTrimestreForLevel(
   nivelTipo: NivelOficialTipo,
   mesesExperiencia?: number | null,
@@ -743,22 +845,11 @@ export function deriveDefaultTrimestreForLevel(
 ): TrimestreOficial | null {
   if (nivelTipo === "AVANZADO") return null;
   if (inactividadProlongada) return 1;
-  if (typeof mesesExperiencia !== "number" || !Number.isFinite(mesesExperiencia)) {
+  try {
+    return resolveNivelTrimestre(mesesExperiencia, nivelTipo);
+  } catch {
     return 1;
   }
-  const m = Math.max(0, Math.floor(mesesExperiencia));
-  if (nivelTipo === "INICIAL") {
-    if (m < 3) return 1;
-    if (m < 6) return 2;
-    if (m < 9) return 3;
-    return 4;
-  }
-  // INTERMEDIO: 12..23 meses
-  const rel = Math.max(0, m - 12);
-  if (rel < 3) return 1;
-  if (rel < 6) return 2;
-  if (rel < 9) return 3;
-  return 4;
 }
 
 export interface MemberClassificationResult {
@@ -770,6 +861,7 @@ export interface MemberClassificationResult {
   inactividadProlongada: boolean;
   trimestreSugerido: TrimestreOficial | null;
   bloqueSugerido: BloqueEspecializacionAvanzado | null;
+  justificacionEtapa: string | null;
   requiereClasificacionEntrenador: boolean;
   requiereRevisionEntrenador: boolean;
   usarVarianteConservadora: boolean;
@@ -812,6 +904,7 @@ export function classifyMemberFromProfile(perfil?: {
       inactividadProlongada: meta.inactividadProlongada,
       trimestreSugerido: meta.trimestreExplicito,
       bloqueSugerido: meta.bloqueExplicito,
+      justificacionEtapa: null,
       requiereClasificacionEntrenador: true,
       requiereRevisionEntrenador: true,
       usarVarianteConservadora: true,
@@ -845,6 +938,7 @@ export function classifyMemberFromProfile(perfil?: {
       inactividadProlongada: meta.inactividadProlongada,
       trimestreSugerido: null,
       bloqueSugerido: null,
+      justificacionEtapa: null,
       requiereClasificacionEntrenador: true,
       requiereRevisionEntrenador: true,
       usarVarianteConservadora: true,
@@ -896,19 +990,56 @@ export function classifyMemberFromProfile(perfil?: {
   }
 
   const effectiveNumero = levelTipoToNumero(effectiveNivelTipo);
-  const trimestreSugerido =
-    effectiveNivelTipo === "AVANZADO"
-      ? null
-      : meta.trimestreExplicito ||
-        deriveDefaultTrimestreForLevel(
-          effectiveNivelTipo,
-          meta.mesesExperiencia,
-          meta.inactividadProlongada
-        );
+  let trimestreSugerido: TrimestreOficial | null = null;
+  if (effectiveNivelTipo !== "AVANZADO") {
+    if (meta.trimestreExplicito) {
+      trimestreSugerido = meta.trimestreExplicito;
+    } else if (meta.inactividadProlongada) {
+      trimestreSugerido = 1;
+    } else if (
+      meta.mesesExperiencia !== null &&
+      effectiveNivelTipo === chrono.nivelTipo
+    ) {
+      trimestreSugerido = resolveNivelTrimestre(
+        meta.mesesExperiencia,
+        effectiveNivelTipo
+      );
+    } else {
+      return {
+        determinable: false,
+        nivelTipo: null,
+        numeroNivel: null,
+        mesesExperiencia: meta.mesesExperiencia,
+        mesesInactividad: meta.mesesInactividad,
+        inactividadProlongada: meta.inactividadProlongada,
+        trimestreSugerido: null,
+        bloqueSugerido: null,
+        justificacionEtapa: null,
+        requiereClasificacionEntrenador: true,
+        requiereRevisionEntrenador: true,
+        usarVarianteConservadora: true,
+        motivoClasificacion: `No existen meses reales de experiencia fiables en el rango de ${effectiveNivelTipo} ni trimestre confirmado (1 a 4). Solicite evaluación o confirmación del trimestre actual antes de generar.`,
+        motivosRevision: [
+          `Falta experiencia en meses fiables o confirmación de trimestre para ${effectiveNivelTipo}.`,
+        ],
+      };
+    }
+  }
+
   const bloqueSugerido =
     effectiveNivelTipo === "AVANZADO"
       ? meta.bloqueExplicito || "DESARROLLO"
       : null;
+
+  const justificacionEtapa = buildStageJustification({
+    nivelTipo: effectiveNivelTipo,
+    trimestre: trimestreSugerido,
+    bloqueEspecializacion: bloqueSugerido,
+    mesesExperiencia: meta.mesesExperiencia,
+    origen: "EVALUACION_INICIAL",
+    inactividadProlongada: meta.inactividadProlongada,
+    confirmacionEntrenadorNivel: meta.confirmacionEntrenadorNivel,
+  });
 
   return {
     determinable: true,
@@ -919,6 +1050,7 @@ export function classifyMemberFromProfile(perfil?: {
     inactividadProlongada: meta.inactividadProlongada,
     trimestreSugerido,
     bloqueSugerido,
+    justificacionEtapa,
     requiereClasificacionEntrenador: false,
     requiereRevisionEntrenador: motivosRevision.length > 0 || hasInjuries,
     usarVarianteConservadora,

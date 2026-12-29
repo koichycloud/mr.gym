@@ -18,6 +18,8 @@
 
 import {
   BloqueEspecializacionAvanzado,
+  BLOQUES_ESPECIALIZACION_AVANZADO,
+  buildStageJustification,
   NivelOficialTipo,
   TrimestreOficial,
   classifyMemberFromProfile,
@@ -25,6 +27,7 @@ import {
   levelTipoToNumero,
   numeroToLevelTipo,
   parseProfileMethodologyMeta,
+  resolveNivelTrimestre,
   THREE_LEVEL_DEFINITIONS,
 } from "../training-methodology";
 
@@ -40,6 +43,7 @@ export interface TargetLevelResolution {
   origen: TargetLevelOrigin;
   trimestreObjetivo: TrimestreOficial | null;
   bloqueEspecializacion: BloqueEspecializacionAvanzado | null;
+  justificacionEtapa: string;
   mesesExperiencia: number | null;
   mesesInactividad: number | null;
   inactividadProlongada: boolean;
@@ -139,18 +143,63 @@ export function resolveNivelObjetivoGeneracion(
       const conservative =
         classification.usarVarianteConservadora || capBaja || hasInjuries;
 
-      const trimestreObj =
-        resolvedTipo === "AVANZADO"
-          ? null
-          : meta.trimestreExplicito ||
-            (classification.determinable ? classification.trimestreSugerido : 1) ||
-            1;
+      const planNiveles = Array.isArray(activePlan.contenido?.niveles)
+        ? activePlan.contenido.niveles
+        : Array.isArray(activePlan.contenido?.nivelesProgresivos)
+        ? activePlan.contenido.nivelesProgresivos
+        : [];
+      const planNivel0 =
+        planNiveles.find((n: any) => Number(n?.numeroNivel) === resolvedNum) ||
+        planNiveles[0] ||
+        null;
+      const planTrimestreRaw = Number(planNivel0?.trimestre);
+      const planTrimestre: TrimestreOficial | null =
+        planTrimestreRaw === 1 ||
+        planTrimestreRaw === 2 ||
+        planTrimestreRaw === 3 ||
+        planTrimestreRaw === 4
+          ? (planTrimestreRaw as TrimestreOficial)
+          : null;
+      const planBloqueRaw = String(planNivel0?.bloqueEspecializacion || "")
+        .trim()
+        .toUpperCase();
+      const planBloque: BloqueEspecializacionAvanzado | null = (
+        BLOQUES_ESPECIALIZACION_AVANZADO as readonly string[]
+      ).includes(planBloqueRaw)
+        ? (planBloqueRaw as BloqueEspecializacionAvanzado)
+        : null;
+
+      let trimestreObj: TrimestreOficial | null = null;
+      if (resolvedTipo !== "AVANZADO") {
+        if (meta.trimestreExplicito) {
+          trimestreObj = meta.trimestreExplicito;
+        } else if (planTrimestre) {
+          trimestreObj = planTrimestre;
+        } else if (meta.inactividadProlongada) {
+          trimestreObj = 1;
+        } else {
+          // Resuelve determinísticamente mediante resolveNivelTrimestre; lanza error si no hay meses fiables en el rango.
+          trimestreObj = resolveNivelTrimestre(meta.mesesExperiencia, resolvedTipo);
+        }
+      }
+
       const bloqueObj =
         resolvedTipo === "AVANZADO"
           ? meta.bloqueExplicito ||
-            (classification.determinable ? classification.bloqueSugerido : "DESARROLLO") ||
+            planBloque ||
+            (classification.determinable ? classification.bloqueSugerido : null) ||
             "DESARROLLO"
           : null;
+
+      const justificacionEtapa = buildStageJustification({
+        nivelTipo: resolvedTipo,
+        trimestre: trimestreObj,
+        bloqueEspecializacion: bloqueObj,
+        mesesExperiencia: meta.mesesExperiencia,
+        origen: "PLAN_VIGENTE_ACTUAL",
+        inactividadProlongada: meta.inactividadProlongada,
+        confirmacionEntrenadorNivel: meta.confirmacionEntrenadorNivel,
+      });
 
       return {
         nivelObjetivoGeneracion: resolvedNum,
@@ -159,6 +208,7 @@ export function resolveNivelObjetivoGeneracion(
         origen: "PLAN_VIGENTE_ACTUAL",
         trimestreObjetivo: trimestreObj,
         bloqueEspecializacion: bloqueObj,
+        justificacionEtapa,
         mesesExperiencia: meta.mesesExperiencia,
         mesesInactividad: meta.mesesInactividad,
         inactividadProlongada: meta.inactividadProlongada,
@@ -176,6 +226,18 @@ export function resolveNivelObjetivoGeneracion(
       );
     }
 
+    const justificacionEtapa =
+      classification.justificacionEtapa ||
+      buildStageJustification({
+        nivelTipo: classification.nivelTipo,
+        trimestre: classification.trimestreSugerido,
+        bloqueEspecializacion: classification.bloqueSugerido,
+        mesesExperiencia: classification.mesesExperiencia,
+        origen: "EVALUACION_INICIAL",
+        inactividadProlongada: classification.inactividadProlongada,
+        confirmacionEntrenadorNivel: true,
+      });
+
     // Si el entrenador confirmó explícitamente la transición al nivel oficial de 3 niveles:
     return {
       nivelObjetivoGeneracion: classification.numeroNivel,
@@ -184,6 +246,7 @@ export function resolveNivelObjetivoGeneracion(
       origen: "EVALUACION_INICIAL",
       trimestreObjetivo: classification.trimestreSugerido,
       bloqueEspecializacion: classification.bloqueSugerido,
+      justificacionEtapa,
       mesesExperiencia: classification.mesesExperiencia,
       mesesInactividad: classification.mesesInactividad,
       inactividadProlongada: classification.inactividadProlongada,
@@ -208,6 +271,17 @@ export function resolveNivelObjetivoGeneracion(
     origen: "EVALUACION_INICIAL",
     trimestreObjetivo: classification.trimestreSugerido,
     bloqueEspecializacion: classification.bloqueSugerido,
+    justificacionEtapa:
+      classification.justificacionEtapa ||
+      buildStageJustification({
+        nivelTipo: classification.nivelTipo,
+        trimestre: classification.trimestreSugerido,
+        bloqueEspecializacion: classification.bloqueSugerido,
+        mesesExperiencia: classification.mesesExperiencia,
+        origen: "EVALUACION_INICIAL",
+        inactividadProlongada: classification.inactividadProlongada,
+        confirmacionEntrenadorNivel: meta.confirmacionEntrenadorNivel,
+      }),
     mesesExperiencia: classification.mesesExperiencia,
     mesesInactividad: classification.mesesInactividad,
     inactividadProlongada: classification.inactividadProlongada,
@@ -223,6 +297,7 @@ export interface TargetMethodologyFromInput {
   nombreOficial: string;
   trimestreObjetivo: TrimestreOficial | null;
   bloqueEspecializacion: BloqueEspecializacionAvanzado | null;
+  justificacionEtapa: string;
   mesesExperiencia: number | null;
   mesesInactividad: number | null;
   inactividadProlongada: boolean;
@@ -240,6 +315,7 @@ export function resolveTargetMethodologyFromInput(input: {
     nivelTipoObjetivo?: NivelOficialTipo | null;
     trimestreObjetivo?: TrimestreOficial | null;
     bloqueEspecializacion?: BloqueEspecializacionAvanzado | null;
+    justificacionEtapa?: string | null;
     mesesExperiencia?: number | null;
     mesesInactividad?: number | null;
     inactividadProlongada?: boolean | null;
@@ -317,33 +393,42 @@ export function resolveTargetMethodologyFromInput(input: {
   const usarVarianteConservadora =
     Boolean(obj?.usarVarianteConservadora) || inactividadProlongada || hasInjuries;
 
-  const trimestreObjetivo =
-    resolvedTipo === "AVANZADO"
-      ? null
-      : obj?.trimestreObjetivo ||
-        parsedMeta.trimestreExplicito ||
-        (inactividadProlongada
-          ? 1
-          : resolvedTipo === "INTERMEDIO"
-          ? parsedMeta.mesesExperiencia !== null && parsedMeta.mesesExperiencia >= 21
-            ? 4
-            : parsedMeta.mesesExperiencia !== null && parsedMeta.mesesExperiencia >= 18
-            ? 3
-            : parsedMeta.mesesExperiencia !== null && parsedMeta.mesesExperiencia >= 15
-            ? 2
-            : 1
-          : parsedMeta.mesesExperiencia !== null && parsedMeta.mesesExperiencia >= 9
-          ? 4
-          : parsedMeta.mesesExperiencia !== null && parsedMeta.mesesExperiencia >= 6
-          ? 3
-          : parsedMeta.mesesExperiencia !== null && parsedMeta.mesesExperiencia >= 3
-          ? 2
-          : 1);
+  let trimestreObjetivo: TrimestreOficial | null = null;
+  if (resolvedTipo !== "AVANZADO") {
+    if (
+      obj?.trimestreObjetivo === 1 ||
+      obj?.trimestreObjetivo === 2 ||
+      obj?.trimestreObjetivo === 3 ||
+      obj?.trimestreObjetivo === 4
+    ) {
+      trimestreObjetivo = obj.trimestreObjetivo;
+    } else if (parsedMeta.trimestreExplicito) {
+      trimestreObjetivo = parsedMeta.trimestreExplicito;
+    } else if (inactividadProlongada) {
+      trimestreObjetivo = 1;
+    } else {
+      // Nunca inventar trimestre: delega a resolveNivelTrimestre y exige meses fiables
+      trimestreObjetivo = resolveNivelTrimestre(parsedMeta.mesesExperiencia, resolvedTipo);
+    }
+  }
 
   const bloqueEspecializacion =
     resolvedTipo === "AVANZADO"
       ? obj?.bloqueEspecializacion || parsedMeta.bloqueExplicito || "DESARROLLO"
       : null;
+
+  const justificacionEtapa =
+    (typeof obj?.justificacionEtapa === "string" && obj.justificacionEtapa.trim().length > 0
+      ? obj.justificacionEtapa.trim()
+      : null) ||
+    buildStageJustification({
+      nivelTipo: resolvedTipo,
+      trimestre: trimestreObjetivo,
+      bloqueEspecializacion,
+      mesesExperiencia: parsedMeta.mesesExperiencia,
+      inactividadProlongada,
+      confirmacionEntrenadorNivel: parsedMeta.confirmacionEntrenadorNivel,
+    });
 
   return {
     nivelObjetivoGeneracion: resolvedNum,
@@ -351,6 +436,7 @@ export function resolveTargetMethodologyFromInput(input: {
     nombreOficial: THREE_LEVEL_DEFINITIONS[resolvedTipo].nombreOficial,
     trimestreObjetivo,
     bloqueEspecializacion,
+    justificacionEtapa,
     mesesExperiencia: parsedMeta.mesesExperiencia,
     mesesInactividad: parsedMeta.mesesInactividad,
     inactividadProlongada,

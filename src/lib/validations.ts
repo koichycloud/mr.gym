@@ -275,6 +275,7 @@ export const planningAIInputSchema = z.object({
         nivelTipoObjetivo: z.enum(NIVELES_OFICIALES_TRES).optional(),
         trimestreObjetivo: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]).optional().nullable(),
         bloqueEspecializacion: z.enum(BLOQUES_ESPECIALIZACION_AVANZADO).optional().nullable(),
+        justificacionEtapa: z.string().max(400).optional().nullable(),
         mesesExperiencia: z.number().int().min(0).max(600).optional().nullable(),
         mesesInactividad: z.number().int().min(0).max(240).optional().nullable(),
         inactividadProlongada: z.boolean().optional(),
@@ -417,7 +418,7 @@ export const nivelEntrenamientoAISchema = z.object({
                 path: ["trimestre"],
             })
         }
-        if (lvl.bloqueEspecializacion) {
+        if (lvl.bloqueEspecializacion !== undefined && lvl.bloqueEspecializacion !== null) {
             ctx.addIssue({
                 code: z.ZodIssueCode.custom,
                 message: `El nivel ${lvl.nivelTipo} se organiza por trimestres, no por bloque de especialización avanzado.`,

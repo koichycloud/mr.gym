@@ -937,7 +937,27 @@ export default function PlanificacionTab({
                       id="confirm-trainer-level"
                       type="checkbox"
                       checked={metaExp.confirmacionEntrenadorNivel}
-                      onChange={(e) => syncMetaToTiempo({ confirmado: e.target.checked })}
+                      onChange={(e) =>
+                        syncMetaToTiempo({
+                          confirmado: e.target.checked,
+                          trimestreObjetivo:
+                            currentLevel === "AVANZADO"
+                              ? null
+                              : e.target.checked
+                              ? metaExp.trimestreExplicito ||
+                                deriveDefaultTrimestreForLevel(
+                                  currentLevel,
+                                  metaExp.mesesExperiencia,
+                                  metaExp.inactividadProlongada
+                                ) ||
+                                1
+                              : metaExp.trimestreExplicito,
+                          bloqueEspecializacion:
+                            currentLevel === "AVANZADO" && e.target.checked
+                              ? metaExp.bloqueExplicito || "DESARROLLO"
+                              : metaExp.bloqueExplicito,
+                        })
+                      }
                       className="checkbox checkbox-xs checkbox-primary"
                     />
                     <label htmlFor="confirm-trainer-level" className="text-[11px] opacity-85 cursor-pointer">
