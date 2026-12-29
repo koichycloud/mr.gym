@@ -214,9 +214,8 @@ function cleanText(val?: string | number | null): string | null {
 let cachedSharp: any;
 async function loadSharpFn(): Promise<any> {
   if (!cachedSharp) {
-    // Evita que Turbopack en Windows cree junction points duplicados hacia node_modules/sharp
-    const runtimeImport = new Function("m", "return import(m)") as (m: string) => Promise<any>;
-    const mod = await runtimeImport("sharp");
+    // Importación estándar rastreable por Next.js / @vercel/nft (junto con serverExternalPackages)
+    const mod = await import("sharp");
     cachedSharp = mod.default || mod;
   }
   return cachedSharp;

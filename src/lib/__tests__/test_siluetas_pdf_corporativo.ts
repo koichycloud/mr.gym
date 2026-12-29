@@ -419,6 +419,39 @@ async function run() {
   );
   console.log("OK 5b. Middleware permite /illustrations/ejercicios/*.svg preservando rutas protegidas");
 
+  // Verificar resolución real de Sharp + detect-libc y rastreo en .nft.json tras build
+  const { createRequire } = await import("node:module");
+  const sharpReq = createRequire(path.join(process.cwd(), "node_modules/sharp/lib/sharp.js"));
+  const detectLibcPath = sharpReq.resolve("detect-libc");
+  assert(fs.existsSync(detectLibcPath), `detect-libc debe resolverse desde Sharp: ${detectLibcPath}`);
+  const sharpMod = await import("sharp");
+  const sharpFn = sharpMod.default || (sharpMod as any);
+  const sampleSvgBuf = fs.readFileSync(path.join(process.cwd(), "public", resGoblet.entry.svgPath.replace(/^\/+/, "")));
+  const convertedMeta = await sharpFn(await sharpFn(sampleSvgBuf).resize(440, 220, { fit: "contain" }).png().toBuffer()).metadata();
+  assert(convertedMeta.format === "png" && convertedMeta.width === 440 && convertedMeta.height === 220, "Sharp convierte SVG real del catálogo a PNG 440x220 conservando proporción");
+
+  const nextCfgSrc = fs.readFileSync(path.join(process.cwd(), "next.config.ts"), "utf8");
+  const socioPageSrc = fs.readFileSync(path.join(process.cwd(), "src/app/socios/[id]/page.tsx"), "utf8");
+  assert(
+    nextCfgSrc.includes('serverExternalPackages') &&
+      nextCfgSrc.includes('"detect-libc"') &&
+      nextCfgSrc.includes('outputFileTracingIncludes') &&
+      socioPageSrc.includes('runtime = "nodejs"'),
+    "Configuración Serverless asegura runtime nodejs, serverExternalPackages y tracing completo de Sharp"
+  );
+
+  const nftSocioPath = path.join(process.cwd(), ".next/server/app/socios/[id]/page.js.nft.json");
+  if (fs.existsSync(nftSocioPath)) {
+    const nft = JSON.parse(fs.readFileSync(nftSocioPath, "utf8")) as { files: string[] };
+    assert(nft.files.some((f) => f.endsWith("sharp/lib/sharp.js")), "NFT incluye sharp/lib/sharp.js");
+    assert(nft.files.some((f) => f.includes("detect-libc/lib/detect-libc.js")), "NFT incluye detect-libc");
+    assert(nft.files.some((f) => f.includes("@img/colour")), "NFT incluye @img/colour");
+    assert(nft.files.some((f) => f.includes("semver")), "NFT incluye semver");
+    assert(nft.files.some((f) => f.includes("icon-512x512.png")), "NFT incluye logo oficial");
+    assert(nft.files.filter((f) => f.includes("illustrations/ejercicios/")).length === 100, "NFT incluye los 100 SVG");
+  }
+  console.log("OK 5c. Sharp, detect-libc, conversión SVG->PNG y bundle .nft.json de /socios/[id] verificados");
+
   // --------------------------------------------------------------------------
   // 6. INTEGRIDAD INMUTABLE DE BD LOCAL
   // --------------------------------------------------------------------------
