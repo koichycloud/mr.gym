@@ -3,6 +3,8 @@ import prisma from "../prisma";
 import {
   GeminiAIPlanningProvider,
   TRAINING_AI_RESPONSE_SCHEMA,
+  TRAINING_INTERMEDIO_AI_RESPONSE_SCHEMA,
+  isTrainingAIResponseSchema,
   NUTRITION_AI_RESPONSE_SCHEMA,
 } from "../ai/gemini-provider";
 import { MockAIPlanningProvider } from "../ai/mock-provider";
@@ -185,7 +187,7 @@ async function runParallelSuite() {
     });
 
     const identifySegment = (schema: any): "training" | "nutrition" => {
-      return schema === TRAINING_AI_RESPONSE_SCHEMA ? "training" : "nutrition";
+      return isTrainingAIResponseSchema(schema) ? "training" : "nutrition";
     };
 
     // Verificar separación estricta, compacidad y contrato de nivel único en esquemas OpenAPI y prompts
@@ -314,7 +316,7 @@ async function runParallelSuite() {
         `Caso 4: dos llamadas de 80ms completan en paralelo en ${wallMs}ms (<140ms, no secuencial >=160ms)`
       );
       assert(
-        seenSchemas.includes(TRAINING_AI_RESPONSE_SCHEMA) &&
+        seenSchemas.includes(TRAINING_INTERMEDIO_AI_RESPONSE_SCHEMA) &&
           seenSchemas.includes(NUTRITION_AI_RESPONSE_SCHEMA),
         "Caso 1: cada rama recibió su esquema Structured Output específico"
       );

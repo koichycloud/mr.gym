@@ -219,24 +219,40 @@ function validateTrainingStructureAgainstTarget(params: {
     };
   }
 
-  // Validar etapa correspondiente (trimestre para INICIAL/INTERMEDIO, bloque para AVANZADO)
+  // Validar etapa correspondiente (trimestre para INICIAL/INTERMEDIO, bloque para AVANZADO) con coincidencia exacta contra backend
   if (expectedTipo === "INICIAL" || expectedTipo === "INTERMEDIO") {
-    if (!nivel.trimestre || ![1, 2, 3, 4].includes(nivel.trimestre)) {
+    if (
+      typeof nivel.trimestre !== "number" ||
+      !Number.isInteger(nivel.trimestre) ||
+      ![1, 2, 3, 4].includes(nivel.trimestre)
+    ) {
       return {
         valid: false,
         error: `El nivel ${expectedTipo} debe especificar trimestre válido (1 a 4).`,
       };
     }
     if (
-      input.objetivos?.trimestreObjetivo &&
-      nivel.trimestre !== input.objetivos.trimestreObjetivo
+      !targetMeta.trimestreObjetivo ||
+      nivel.trimestre !== targetMeta.trimestreObjetivo
     ) {
       return {
         valid: false,
-        error: `El trimestre generado (${nivel.trimestre}) no coincide con el trimestre objetivo asignado (${input.objetivos.trimestreObjetivo}).`,
+        error: `El trimestre generado (${nivel.trimestre}) no coincide con el trimestre resuelto por backend (${targetMeta.trimestreObjetivo}).`,
+      };
+    }
+    if (nivel.bloqueEspecializacion !== undefined && nivel.bloqueEspecializacion !== null) {
+      return {
+        valid: false,
+        error: `El nivel ${expectedTipo} no debe incluir bloqueEspecializacion (${nivel.bloqueEspecializacion}).`,
       };
     }
   } else if (expectedTipo === "AVANZADO") {
+    if (nivel.trimestre !== undefined && nivel.trimestre !== null) {
+      return {
+        valid: false,
+        error: `El nivel AVANZADO no debe incluir trimestre (${nivel.trimestre}).`,
+      };
+    }
     if (!nivel.bloqueEspecializacion) {
       return {
         valid: false,
@@ -244,12 +260,12 @@ function validateTrainingStructureAgainstTarget(params: {
       };
     }
     if (
-      input.objetivos?.bloqueEspecializacion &&
-      nivel.bloqueEspecializacion !== input.objetivos.bloqueEspecializacion
+      !targetMeta.bloqueEspecializacion ||
+      nivel.bloqueEspecializacion !== targetMeta.bloqueEspecializacion
     ) {
       return {
         valid: false,
-        error: `El bloque de especialización generado (${nivel.bloqueEspecializacion}) no coincide con el bloque objetivo (${input.objetivos.bloqueEspecializacion}).`,
+        error: `El bloque de especialización generado (${nivel.bloqueEspecializacion}) no coincide con el bloque resuelto por backend (${targetMeta.bloqueEspecializacion}).`,
       };
     }
   }

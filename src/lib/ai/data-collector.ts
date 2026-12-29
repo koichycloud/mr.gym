@@ -82,6 +82,7 @@ export interface RawPlanningData {
   nivelTipoObjetivo: NivelOficialTipo;
   trimestreObjetivo: TrimestreOficial | null;
   bloqueEspecializacion: BloqueEspecializacionAvanzado | null;
+  justificacionEtapa: string;
   mesesExperiencia: number | null;
   mesesInactividad: number | null;
   inactividadProlongada: boolean;
@@ -238,6 +239,7 @@ export async function collectPlanningData(socioId: string): Promise<RawPlanningD
     nivelTipoObjetivo: targetResolution.nivelTipoObjetivo,
     trimestreObjetivo: targetResolution.trimestreObjetivo,
     bloqueEspecializacion: targetResolution.bloqueEspecializacion,
+    justificacionEtapa: targetResolution.justificacionEtapa,
     mesesExperiencia: targetResolution.mesesExperiencia,
     mesesInactividad: targetResolution.mesesInactividad,
     inactividadProlongada: targetResolution.inactividadProlongada,

@@ -26,6 +26,8 @@ import prisma from "../prisma";
 import {
   GeminiAIPlanningProvider,
   TRAINING_AI_RESPONSE_SCHEMA,
+  TRAINING_INICIAL_AI_RESPONSE_SCHEMA,
+  isTrainingAIResponseSchema,
   NUTRITION_AI_RESPONSE_SCHEMA,
 } from "../ai/gemini-provider";
 import { MockAIPlanningProvider } from "../ai/mock-provider";
@@ -286,7 +288,7 @@ async function runSingleLevelSuite() {
             async generateContent(params) {
               inFlight++;
               maxInFlight = Math.max(maxInFlight, inFlight);
-              const isTraining = params.config?.responseSchema === TRAINING_AI_RESPONSE_SCHEMA;
+              const isTraining = isTrainingAIResponseSchema(params.config?.responseSchema);
               seenSchemas.push(params.config?.responseSchema);
               try {
                 await waitOrAbort(70, params.config?.abortSignal);
@@ -314,7 +316,7 @@ async function runSingleLevelSuite() {
       );
       assert(
         seenSchemas.length === 2 &&
-          seenSchemas.includes(TRAINING_AI_RESPONSE_SCHEMA) &&
+          seenSchemas.includes(TRAINING_INICIAL_AI_RESPONSE_SCHEMA) &&
           seenSchemas.includes(NUTRITION_AI_RESPONSE_SCHEMA),
         "Las 2 llamadas corresponden estrictamente a training_current_level y nutrition"
       );
@@ -330,7 +332,7 @@ async function runSingleLevelSuite() {
         {
           models: {
             async generateContent(params) {
-              const isTraining = params.config?.responseSchema === TRAINING_AI_RESPONSE_SCHEMA;
+              const isTraining = isTrainingAIResponseSchema(params.config?.responseSchema);
               if (!isTraining) {
                 await waitOrAbort(15, params.config?.abortSignal);
                 throw makeHttpError(403, "PERMISSION_DENIED");
@@ -528,7 +530,7 @@ async function runSingleLevelSuite() {
           {
             models: {
               async generateContent(params) {
-                const isTraining = params.config?.responseSchema === TRAINING_AI_RESPONSE_SCHEMA;
+                const isTraining = isTrainingAIResponseSchema(params.config?.responseSchema);
                 if (isTraining) {
                   return { text: wrongTrainingOnlyJson };
                 }
@@ -577,7 +579,7 @@ async function runSingleLevelSuite() {
           {
             models: {
               async generateContent(params) {
-                const isTraining = params.config?.responseSchema === TRAINING_AI_RESPONSE_SCHEMA;
+                const isTraining = isTrainingAIResponseSchema(params.config?.responseSchema);
                 if (isTraining) return { text: multiPayload };
                 await waitOrAbort(2000, params.config?.abortSignal);
                 return { text: nutritionJson };
@@ -613,7 +615,7 @@ async function runSingleLevelSuite() {
         {
           models: {
             async generateContent(params) {
-              const isTraining = params.config?.responseSchema === TRAINING_AI_RESPONSE_SCHEMA;
+              const isTraining = isTrainingAIResponseSchema(params.config?.responseSchema);
               await waitOrAbort(15, params.config?.abortSignal);
               return {
                 text: isTraining ? n1TrainingJson : nutritionJson,
@@ -708,7 +710,7 @@ async function runSingleLevelSuite() {
         {
           models: {
             async generateContent(params) {
-              const isTraining = params.config?.responseSchema === TRAINING_AI_RESPONSE_SCHEMA;
+              const isTraining = isTrainingAIResponseSchema(params.config?.responseSchema);
               await waitOrAbort(15, params.config?.abortSignal);
               return {
                 text: isTraining ? n3TrainingJson : nutritionJson,

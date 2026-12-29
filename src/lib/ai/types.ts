@@ -60,6 +60,7 @@ export interface SplitPlanningPrompts {
   nivelTipoObjetivo: NivelOficialTipo;
   trimestreObjetivo: TrimestreOficial | null;
   bloqueEspecializacion: BloqueEspecializacionAvanzado | null;
+  justificacionEtapa: string;
   training: { systemPrompt: string; userPrompt: string };
   nutrition: { systemPrompt: string; userPrompt: string };
 }

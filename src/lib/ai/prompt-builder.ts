@@ -36,23 +36,36 @@ function buildExclusiveMethodologyInstructions(
   const def = THREE_LEVEL_DEFINITIONS[target.nivelTipoObjetivo];
 
   if (target.nivelTipoObjetivo === "INICIAL") {
-    const q = target.trimestreObjetivo || 1;
+    const q = target.trimestreObjetivo;
+    if (!q || ![1, 2, 3, 4].includes(q)) {
+      throw new Error(
+        "El nivel INICIAL requiere trimestreObjetivo resuelto en backend (1 a 4) antes de construir el prompt."
+      );
+    }
     const tri = INICIAL_TRIMESTRES[q];
     return `
 METODOLOGÍA OFICIAL ASIGNADA (EXCLUSIVA DE ESTE NIVEL):
 - Nivel oficial: ${def.nombreOficial} (nivelTipo: "INICIAL", numeroNivel: 1).
-- Etapa actual: Trimestre ${q} (${tri.titulo}).
+- Etapa asignada e inmodificable por backend: Trimestre ${q} ("trimestre": ${q} OBLIGATORIO en planEntrenamiento.niveles[0] — NO omitir ni cambiar).
+- Título del trimestre: ${tri.titulo}.
 - Objetivos de la etapa: ${tri.objetivos.join("; ")}.
+- Resultado esperado: ${tri.resultadoEsperado}
+- Justificación de la etapa: ${target.justificacionEtapa}
 - Aplicación obligatoria: ${tri.aplicacion.join("; ")}.
 - Sistemas permitidos EXCLUSIVAMENTE para este nivel: PIRAMIDAL_ASCENDENTE y PIRAMIDAL_DESCENDENTE.
 - Formato ejecutable de pirámides: en cada ejercicio que utilice pirámide incluye "sistemaEntrenamiento" ("PIRAMIDAL_ASCENDENTE" o "PIRAMIDAL_DESCENDENTE"), "grupoMetodoId" (ej. "PIR-1"), "seriesProgresion" serie por serie ({numeroSerie, repeticiones, cargaRelativa cualitativa sin inventar kg ni %1RM, ordenCarga entero ascendente o descendente, descansoSegundos, intensidadRpe}) y su agrupación en "agrupacionesMetodologicas".
 - Prohibido asignar métodos de otros niveles o inventar pesos absolutos en kg / %1RM.
-- Campo bloqueEspecializacion: omitir (no aplica).
+- Campo bloqueEspecializacion: OMITIR o null (no aplica a INICIAL).
 `.trim();
   }
 
   if (target.nivelTipoObjetivo === "INTERMEDIO") {
-    const q = target.trimestreObjetivo || 1;
+    const q = target.trimestreObjetivo;
+    if (!q || ![1, 2, 3, 4].includes(q)) {
+      throw new Error(
+        "El nivel INTERMEDIO requiere trimestreObjetivo resuelto en backend (1 a 4) antes de construir el prompt."
+      );
+    }
     const tri = INTERMEDIO_TRIMESTRES[q];
     const allowGvt = (q === 3 || q === 4) && !target.usarVarianteConservadora;
     const allowedSystemsText = allowGvt
@@ -68,18 +81,26 @@ METODOLOGÍA OFICIAL ASIGNADA (EXCLUSIVA DE ESTE NIVEL):
     return `
 METODOLOGÍA OFICIAL ASIGNADA (EXCLUSIVA DE ESTE NIVEL):
 - Nivel oficial: ${def.nombreOficial} (nivelTipo: "INTERMEDIO", numeroNivel: 2).
-- Etapa actual: Trimestre ${q} (${tri.titulo}).
+- Etapa asignada e inmodificable por backend: Trimestre ${q} ("trimestre": ${q} OBLIGATORIO en planEntrenamiento.niveles[0] — NO omitir ni cambiar).
+- Título del trimestre: ${tri.titulo}.
 - Objetivos de la etapa: ${tri.objetivos.join("; ")}.
+- Resultado esperado: ${tri.resultadoEsperado}
+- Justificación de la etapa: ${target.justificacionEtapa}
 - Aplicación obligatoria: ${tri.aplicacion.join("; ")}.
 - Sistemas permitidos para esta etapa: ${allowedSystemsText}.
 ${gvtRule}
 - Asigna el sistema únicamente en las agrupaciones/ejercicios donde realmente se aplica.
-- Campo bloqueEspecializacion: omitir (no aplica).
+- Campo bloqueEspecializacion: OMITIR o null (no aplica a INTERMEDIO).
 `.trim();
   }
 
   // AVANZADO
-  const bloqueKey = target.bloqueEspecializacion || "DESARROLLO";
+  const bloqueKey = target.bloqueEspecializacion;
+  if (!bloqueKey || !(bloqueKey in AVANZADO_BLOQUES)) {
+    throw new Error(
+      "El nivel AVANZADO requiere bloqueEspecializacion válido resuelto en backend antes de construir el prompt."
+    );
+  }
   const bloque = AVANZADO_BLOQUES[bloqueKey];
   const securityRule = target.usarVarianteConservadora
     ? `- VARIANTE CONSERVADORA POR SEGURIDAD/INACTIVIDAD: adapta densidad y volumen evitando métodos de alta fatiga en zonas restringidas (metodologiaAdaptadaPorSeguridad: true, motivoAdaptacionSeguridad obligatorio).`
@@ -88,8 +109,9 @@ ${gvtRule}
   return `
 METODOLOGÍA OFICIAL ASIGNADA (EXCLUSIVA DE ESTE NIVEL):
 - Nivel oficial: ${def.nombreOficial} (nivelTipo: "AVANZADO", numeroNivel: 3).
-- Bloque adaptable actual: "${bloque.bloque}" (${bloque.titulo}) — ${bloque.descripcion}
-- Organización sin trimestres rígidos: omitir campo "trimestre".
+- Bloque adaptable asignado e inmodificable por backend: "${bloque.bloque}" (${bloque.titulo}) — ${bloque.descripcion}
+- Justificación de la etapa: ${target.justificacionEtapa}
+- Organización sin trimestres rígidos: OMITIR o null campo "trimestre"; incluir "bloqueEspecializacion": "${bloque.bloque}" OBLIGATORIO.
 - Sistemas permitidos del nivel:
   • SUPERSERIE: exactamente 2 ejercicios consecutivos (preferentemente antagonistas/opuestos) en "agrupacionesMetodologicas" (descansoEntreEjerciciosSegundos corto, descansoEntreRondasSegundos, rol "SUPERSERIE").
   • SERIE_COMPUESTA: exactamente 2 ejercicios consecutivos del MISMO grupo muscular o región en "agrupacionesMetodologicas" (rol "COMPUESTA").
@@ -193,7 +215,7 @@ SEGURIDAD Y ANTIPROMPT-INJECTION:
 PRESCRIPCIÓN Y ESTRUCTURA REQUERIDA:
 - Frecuencia semanal exacta: frecuenciaSemanal = ${input.disponibilidad.diasPorSemana}, con exactamente ${input.disponibilidad.diasPorSemana} sesiones distintas y días coherentes.
 - Cada ejercicio debe incluir: ejercicioId (UUID exacto del catálogo activo), nombre oficial, grupoMuscular, series (1-10), repeticiones, descansoSegundos (15-600), tempo (ej. "3-0-1-0") y rpe (1-10).
-- En "planEntrenamiento.niveles[0]" incluye obligatoriamente: nivelTipo, numeroNivel, nombreNivel, ${target.nivelTipoObjetivo === "AVANZADO" ? `bloqueEspecializacion ("${target.bloqueEspecializacion || "DESARROLLO"}")` : `trimestre (${target.trimestreObjetivo || 1})`}, objetivoEspecifico, sistemasAplicados, justificacionMetodo, duracionSugeridaSemanas, criteriosDeProgreso, criteriosDeRegresion y sesiones con "agrupacionesMetodologicas" donde apliquen métodos agrupados o piramidales.
+- En "planEntrenamiento.niveles[0]" incluye obligatoriamente: nivelTipo ("${target.nivelTipoObjetivo}"), numeroNivel (${target.nivelObjetivoGeneracion}), nombreNivel, ${target.nivelTipoObjetivo === "AVANZADO" ? `"bloqueEspecializacion": "${target.bloqueEspecializacion}" (sin "trimestre")` : `"trimestre": ${target.trimestreObjetivo} (OBLIGATORIO, sin "bloqueEspecializacion")`}, objetivoEspecifico, sistemasAplicados, justificacionMetodo, duracionSugeridaSemanas, criteriosDeProgreso, criteriosDeRegresion y sesiones con "agrupacionesMetodologicas" donde apliquen métodos agrupados o piramidales.
 - Incluye metadataGeneracion (versionSchema: "3.0", timestamp: "${nowIso}", nivelInicialRecomendado: ${target.nivelObjetivoGeneracion}, nivelTipoObjetivo: "${target.nivelTipoObjetivo}"), planEntrenamiento y evaluacionSeguridad.
 
 ESTILO COMPACTO OBLIGATORIO (LATENCIA BAJA):
@@ -234,6 +256,7 @@ export function buildSplitPlanningPrompts(
       nivelTipoObjetivo: target.nivelTipoObjetivo,
       trimestreObjetivo: target.trimestreObjetivo,
       bloqueEspecializacion: target.bloqueEspecializacion,
+      justificacionEtapa: target.justificacionEtapa,
     },
   };
 
@@ -251,12 +274,12 @@ export function buildSplitPlanningPrompts(
 
   const stageLabel =
     target.nivelTipoObjetivo === "AVANZADO"
-      ? `Bloque ${target.bloqueEspecializacion || "DESARROLLO"}`
-      : `Trimestre ${target.trimestreObjetivo || 1}`;
+      ? `bloqueEspecializacion="${target.bloqueEspecializacion}"`
+      : `trimestre=${target.trimestreObjetivo}`;
 
   const trainingUserPrompt = `SOCIO (JSON): ${trainingContextJson}
-NIVEL OBJETIVO FIJADO POR EL SISTEMA (OBLIGATORIO): ${target.nivelTipoObjetivo} (numeroNivel=${target.nivelObjetivoGeneracion}, ${stageLabel}).
-Genera ÚNICAMENTE el nivel ${target.nivelTipoObjetivo} (exactamente 1 objeto en planEntrenamiento.niveles, numeroNivel=${target.nivelObjetivoGeneracion}, nivelInicialRecomendado=${target.nivelObjetivoGeneracion}), sin otros niveles. Objetivo ${input.objetivos.principal}, ${input.disponibilidad.diasPorSemana} sesiones distintas (${input.disponibilidad.diasPorSemana} días/sem), ${duracionMinutos} min/sesión (${rangoVolumen.min}-${rangoVolumen.max} ejercicios/sesión, objetivo ${rangoVolumen.sugerido}) con UUIDs exactos del catálogo (${catalog?.length || 100} activos) y metodología estructurada del nivel. Solo JSON del esquema.`;
+NIVEL Y ETAPA FIJADOS POR EL SISTEMA (OBLIGATORIOS E INMODIFICABLES): ${target.nivelTipoObjetivo} (numeroNivel=${target.nivelObjetivoGeneracion}, ${stageLabel}).
+Genera ÚNICAMENTE el nivel ${target.nivelTipoObjetivo} (exactamente 1 objeto en planEntrenamiento.niveles con numeroNivel=${target.nivelObjetivoGeneracion}, nivelTipo="${target.nivelTipoObjetivo}", ${stageLabel}, nivelInicialRecomendado=${target.nivelObjetivoGeneracion}), sin omitir ni alterar ${target.nivelTipoObjetivo === "AVANZADO" ? "bloqueEspecializacion" : "trimestre"} ni agregar otros niveles. Objetivo ${input.objetivos.principal}, ${input.disponibilidad.diasPorSemana} sesiones distintas (${input.disponibilidad.diasPorSemana} días/sem), ${duracionMinutos} min/sesión (${rangoVolumen.min}-${rangoVolumen.max} ejercicios/sesión, objetivo ${rangoVolumen.sugerido}) con UUIDs exactos del catálogo (${catalog?.length || 100} activos) y metodología estructurada del nivel. Solo JSON del esquema.`;
 
   const nutritionSystemPrompt = `
 MOTOR DE PLANIFICACIÓN NUTRICIONAL ORIENTATIVA "MR. GYM".
@@ -281,6 +304,7 @@ Genera solo plan alimentario (>=20 recetas únicas completas) para objetivo ${in
     nivelTipoObjetivo: target.nivelTipoObjetivo,
     trimestreObjetivo: target.trimestreObjetivo,
     bloqueEspecializacion: target.bloqueEspecializacion,
+    justificacionEtapa: target.justificacionEtapa,
     training: {
       systemPrompt: trainingSystemPrompt,
       userPrompt: trainingUserPrompt,

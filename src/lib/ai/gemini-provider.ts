@@ -15,6 +15,7 @@ import {
 import { PlanningAIInput } from "../validations";
 import {
   BLOQUES_ESPECIALIZACION_AVANZADO,
+  NivelOficialTipo,
   NIVELES_OFICIALES_TRES,
   ROLES_EJERCICIO_GRUPO,
   SISTEMAS_ENTRENAMIENTO,
@@ -369,76 +370,104 @@ const COMPACT_EJERCICIO_SCHEMA = {
   ],
 };
 
-const COMPACT_NIVELES_SCHEMA = {
-  type: Type.ARRAY,
-  minItems: "1",
-  maxItems: "1",
-  items: {
-    type: Type.OBJECT,
-    properties: {
-      nivelTipo: {
+function createCompactNivelesSchema(
+  mode: NivelOficialTipo | "GENERIC"
+) {
+  const isInicial = mode === "INICIAL";
+  const isIntermedio = mode === "INTERMEDIO";
+  const isAvanzado = mode === "AVANZADO";
+  const isQuarterBased = isInicial || isIntermedio;
+
+  const nivelTipoEnum =
+    mode === "GENERIC" ? [...NIVELES_OFICIALES_TRES] : [mode];
+  const minNivel = isInicial ? 1 : isIntermedio ? 2 : isAvanzado ? 3 : 1;
+  const maxNivel = isInicial ? 1 : isIntermedio ? 2 : isAvanzado ? 3 : 3;
+
+  const properties: Record<string, any> = {
+    nivelTipo: {
+      type: Type.STRING,
+      enum: nivelTipoEnum,
+    },
+    numeroNivel: { type: Type.INTEGER, minimum: minNivel, maximum: maxNivel },
+    nombreNivel: { type: Type.STRING },
+  };
+
+  if (isQuarterBased || mode === "GENERIC") {
+    properties.trimestre = { type: Type.INTEGER, minimum: 1, maximum: 4 };
+  }
+  if (isAvanzado || mode === "GENERIC") {
+    properties.bloqueEspecializacion = {
+      type: Type.STRING,
+      enum: [...BLOQUES_ESPECIALIZACION_AVANZADO],
+    };
+  }
+
+  Object.assign(properties, {
+    objetivoEspecifico: { type: Type.STRING },
+    sistemasAplicados: {
+      type: Type.ARRAY,
+      minItems: "1",
+      items: {
         type: Type.STRING,
-        enum: [...NIVELES_OFICIALES_TRES],
-      },
-      numeroNivel: { type: Type.INTEGER, minimum: 1, maximum: 3 },
-      nombreNivel: { type: Type.STRING },
-      trimestre: { type: Type.INTEGER, minimum: 1, maximum: 4 },
-      bloqueEspecializacion: {
-        type: Type.STRING,
-        enum: [...BLOQUES_ESPECIALIZACION_AVANZADO],
-      },
-      objetivoEspecifico: { type: Type.STRING },
-      sistemasAplicados: {
-        type: Type.ARRAY,
-        minItems: "1",
-        items: {
-          type: Type.STRING,
-          enum: [...SISTEMAS_ENTRENAMIENTO],
-        },
-      },
-      justificacionMetodo: { type: Type.STRING },
-      metodologiaAdaptadaPorSeguridad: { type: Type.BOOLEAN },
-      motivoAdaptacionSeguridad: { type: Type.STRING },
-      duracionSugeridaSemanas: { type: Type.INTEGER, minimum: 1, maximum: 24 },
-      criteriosDeProgreso: { type: Type.STRING },
-      criteriosDeRegresion: { type: Type.STRING },
-      sesiones: {
-        type: Type.ARRAY,
-        minItems: "1",
-        items: {
-          type: Type.OBJECT,
-          properties: {
-            nombre: { type: Type.STRING },
-            dia: { type: Type.STRING },
-            calentamiento: { type: Type.STRING },
-            ejercicios: {
-              type: Type.ARRAY,
-              minItems: "1",
-              items: COMPACT_EJERCICIO_SCHEMA,
-            },
-            agrupacionesMetodologicas: {
-              type: Type.ARRAY,
-              items: COMPACT_AGRUPACION_SCHEMA,
-            },
-          },
-          required: ["nombre", "calentamiento", "ejercicios"],
-        },
+        enum: [...SISTEMAS_ENTRENAMIENTO],
       },
     },
-    required: [
-      "nivelTipo",
-      "numeroNivel",
-      "nombreNivel",
-      "objetivoEspecifico",
-      "sistemasAplicados",
-      "justificacionMetodo",
-      "duracionSugeridaSemanas",
-      "criteriosDeProgreso",
-      "criteriosDeRegresion",
-      "sesiones",
-    ],
-  },
-};
+    justificacionMetodo: { type: Type.STRING },
+    metodologiaAdaptadaPorSeguridad: { type: Type.BOOLEAN },
+    motivoAdaptacionSeguridad: { type: Type.STRING },
+    duracionSugeridaSemanas: { type: Type.INTEGER, minimum: 1, maximum: 24 },
+    criteriosDeProgreso: { type: Type.STRING },
+    criteriosDeRegresion: { type: Type.STRING },
+    sesiones: {
+      type: Type.ARRAY,
+      minItems: "1",
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          nombre: { type: Type.STRING },
+          dia: { type: Type.STRING },
+          calentamiento: { type: Type.STRING },
+          ejercicios: {
+            type: Type.ARRAY,
+            minItems: "1",
+            items: COMPACT_EJERCICIO_SCHEMA,
+          },
+          agrupacionesMetodologicas: {
+            type: Type.ARRAY,
+            items: COMPACT_AGRUPACION_SCHEMA,
+          },
+        },
+        required: ["nombre", "calentamiento", "ejercicios"],
+      },
+    },
+  });
+
+  const required = [
+    "nivelTipo",
+    "numeroNivel",
+    "nombreNivel",
+    ...(isQuarterBased ? ["trimestre"] : []),
+    ...(isAvanzado ? ["bloqueEspecializacion"] : []),
+    "objetivoEspecifico",
+    "sistemasAplicados",
+    "justificacionMetodo",
+    "duracionSugeridaSemanas",
+    "criteriosDeProgreso",
+    "criteriosDeRegresion",
+    "sesiones",
+  ];
+
+  return {
+    type: Type.ARRAY,
+    minItems: "1",
+    maxItems: "1",
+    items: {
+      type: Type.OBJECT,
+      properties,
+      required,
+    },
+  };
+}
 
 const TRAINING_EVALUACION_SEGURIDAD_SCHEMA = {
   type: Type.OBJECT,
@@ -457,28 +486,83 @@ const TRAINING_EVALUACION_SEGURIDAD_SCHEMA = {
   ],
 };
 
-/**
- * Esquema Structured Output compacto para Llamada A (`training_current_level`: 1 único nivel vigente).
- */
-export const TRAINING_AI_RESPONSE_SCHEMA = {
-  type: Type.OBJECT,
-  properties: {
-    metadataGeneracion: PLANNING_AI_RESPONSE_SCHEMA.properties.metadataGeneracion,
-    planEntrenamiento: {
-      type: Type.OBJECT,
-      properties: {
-        titulo: { type: Type.STRING },
-        descripcionGeneral: { type: Type.STRING },
-        splitSugerido: { type: Type.STRING },
-        frecuenciaSemanal: { type: Type.INTEGER, minimum: 1, maximum: 7 },
-        niveles: COMPACT_NIVELES_SCHEMA,
+function buildTrainingSchemaForMode(mode: NivelOficialTipo | "GENERIC") {
+  const nivelTipoEnum =
+    mode === "GENERIC" ? [...NIVELES_OFICIALES_TRES] : [mode];
+  const minNivel = mode === "INICIAL" ? 1 : mode === "INTERMEDIO" ? 2 : mode === "AVANZADO" ? 3 : 1;
+  const maxNivel = mode === "INICIAL" ? 1 : mode === "INTERMEDIO" ? 2 : mode === "AVANZADO" ? 3 : 3;
+
+  return {
+    type: Type.OBJECT,
+    properties: {
+      metadataGeneracion: {
+        type: Type.OBJECT,
+        properties: {
+          versionSchema: { type: Type.STRING },
+          timestamp: { type: Type.STRING },
+          resumenEstrategia: { type: Type.STRING },
+          nivelInicialRecomendado: { type: Type.INTEGER, minimum: minNivel, maximum: maxNivel },
+          nivelTipoObjetivo: {
+            type: Type.STRING,
+            enum: nivelTipoEnum,
+          },
+          justificacionNivelInicial: { type: Type.STRING },
+        },
+        required: [
+          "versionSchema",
+          "timestamp",
+          "resumenEstrategia",
+          "nivelInicialRecomendado",
+          "nivelTipoObjetivo",
+          "justificacionNivelInicial",
+        ],
       },
-      required: ["titulo", "descripcionGeneral", "frecuenciaSemanal", "niveles"],
+      planEntrenamiento: {
+        type: Type.OBJECT,
+        properties: {
+          titulo: { type: Type.STRING },
+          descripcionGeneral: { type: Type.STRING },
+          splitSugerido: { type: Type.STRING },
+          frecuenciaSemanal: { type: Type.INTEGER, minimum: 1, maximum: 7 },
+          niveles: createCompactNivelesSchema(mode),
+        },
+        required: ["titulo", "descripcionGeneral", "frecuenciaSemanal", "niveles"],
+      },
+      evaluacionSeguridad: TRAINING_EVALUACION_SEGURIDAD_SCHEMA,
     },
-    evaluacionSeguridad: TRAINING_EVALUACION_SEGURIDAD_SCHEMA,
-  },
-  required: ["metadataGeneracion", "planEntrenamiento", "evaluacionSeguridad"],
-};
+    required: ["metadataGeneracion", "planEntrenamiento", "evaluacionSeguridad"],
+  };
+}
+
+/**
+ * Esquemas Structured Output específicos por nivel objetivo para Llamada A (`training_current_level`).
+ * Garantizan a nivel de decodificador JSON que INICIAL/INTERMEDIO siempre incluyan `trimestre` (1–4)
+ * y omitan `bloqueEspecializacion`, mientras AVANZADO siempre incluya `bloqueEspecializacion` y omita `trimestre`.
+ */
+export const TRAINING_INICIAL_AI_RESPONSE_SCHEMA = buildTrainingSchemaForMode("INICIAL");
+export const TRAINING_INTERMEDIO_AI_RESPONSE_SCHEMA = buildTrainingSchemaForMode("INTERMEDIO");
+export const TRAINING_AVANZADO_AI_RESPONSE_SCHEMA = buildTrainingSchemaForMode("AVANZADO");
+
+/**
+ * Esquema Structured Output compacto base / compatibilidad para Llamada A (`training_current_level`).
+ */
+export const TRAINING_AI_RESPONSE_SCHEMA = buildTrainingSchemaForMode("GENERIC");
+
+export function getTrainingAIResponseSchema(nivelTipo?: NivelOficialTipo | null) {
+  if (nivelTipo === "INICIAL") return TRAINING_INICIAL_AI_RESPONSE_SCHEMA;
+  if (nivelTipo === "INTERMEDIO") return TRAINING_INTERMEDIO_AI_RESPONSE_SCHEMA;
+  if (nivelTipo === "AVANZADO") return TRAINING_AVANZADO_AI_RESPONSE_SCHEMA;
+  return TRAINING_AI_RESPONSE_SCHEMA;
+}
+
+export function isTrainingAIResponseSchema(schema: any): boolean {
+  return (
+    schema === TRAINING_INICIAL_AI_RESPONSE_SCHEMA ||
+    schema === TRAINING_INTERMEDIO_AI_RESPONSE_SCHEMA ||
+    schema === TRAINING_AVANZADO_AI_RESPONSE_SCHEMA ||
+    schema === TRAINING_AI_RESPONSE_SCHEMA
+  );
+}
 
 /**
  * Esquema Structured Output exclusivo para Llamada B (Alimentación y 20+ recetas).
@@ -1782,11 +1866,14 @@ export class GeminiAIPlanningProvider implements AIPlanningProvider {
     };
 
     try {
+      const trainingResponseSchema = getTrainingAIResponseSchema(
+        prompts.nivelTipoObjetivo
+      );
       const [trainingRes, nutritionRes] = await Promise.all([
         executeBranch(
           "training_current_level",
           prompts.training,
-          TRAINING_AI_RESPONSE_SCHEMA
+          trainingResponseSchema
         ),
         executeBranch("nutrition", prompts.nutrition, NUTRITION_AI_RESPONSE_SCHEMA),
       ]);

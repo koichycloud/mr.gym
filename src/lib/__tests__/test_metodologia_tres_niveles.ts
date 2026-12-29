@@ -30,6 +30,7 @@ import {
   classifyMemberFromProfile,
   inspectHistoricalTrainingPlan,
   parseMesesExperienciaFromText,
+  resolveNivelTrimestre,
   THREE_LEVEL_DEFINITIONS,
 } from "../training-methodology";
 import {
@@ -39,6 +40,8 @@ import {
 import { buildSplitPlanningPrompts, buildPlanningPrompt } from "../ai/prompt-builder";
 import {
   parseAndValidateAIOutput,
+  parseAndValidateTrainingAIOutput,
+  unifyAndValidateSplitAIOutput,
   validateTrainingBranchForTarget,
   validateIntegralSingleLevelOutput,
 } from "../ai/parser";
@@ -46,6 +49,11 @@ import { evaluatePlanningSafety } from "../ai/safety-evaluator";
 import {
   GeminiAIPlanningProvider,
   TRAINING_AI_RESPONSE_SCHEMA,
+  TRAINING_INICIAL_AI_RESPONSE_SCHEMA,
+  TRAINING_INTERMEDIO_AI_RESPONSE_SCHEMA,
+  TRAINING_AVANZADO_AI_RESPONSE_SCHEMA,
+  getTrainingAIResponseSchema,
+  isTrainingAIResponseSchema,
   NUTRITION_AI_RESPONSE_SCHEMA,
 } from "../ai/gemini-provider";
 import { MockAIPlanningProvider } from "../ai/mock-provider";
@@ -264,7 +272,7 @@ async function runSuite() {
         activo: true,
         estado: "APROBADO",
         nivelActual: 2,
-        contenido: { niveles: [{ nivelTipo: "INTERMEDIO", numeroNivel: 2 }] },
+        contenido: { niveles: [{ nivelTipo: "INTERMEDIO", numeroNivel: 2, trimestre: 1 }] },
       },
       perfil: { nivel: "INICIAL", tiempoEntrenando: "4 meses" },
     });
@@ -641,7 +649,7 @@ async function runSuite() {
           async generateContent(params) {
             inFlight++;
             maxInFlight = Math.max(maxInFlight, inFlight);
-            const isTrain = params.config?.responseSchema === TRAINING_AI_RESPONSE_SCHEMA;
+            const isTrain = isTrainingAIResponseSchema(params.config?.responseSchema);
             try {
               if (isTrain) {
                 trainCalls++;
@@ -688,7 +696,7 @@ async function runSuite() {
       {
         models: {
           async generateContent(params) {
-            const isTrain = params.config?.responseSchema === TRAINING_AI_RESPONSE_SCHEMA;
+            const isTrain = isTrainingAIResponseSchema(params.config?.responseSchema);
             if (isTrain) {
               await waitOrAbort(10, params.config?.abortSignal);
               throw makeHttpError(400, "INVALID_ARGUMENT");
@@ -761,7 +769,7 @@ async function runSuite() {
       provider: new GeminiAIPlanningProvider("fake-3lvl-key", 90000, "gemini-3.6-flash", {
         models: {
           async generateContent(params) {
-            const isTrain = params.config?.responseSchema === TRAINING_AI_RESPONSE_SCHEMA;
+            const isTrain = isTrainingAIResponseSchema(params.config?.responseSchema);
             return { text: isTrain ? trainingJson : nutritionJson };
           },
         },
@@ -947,6 +955,345 @@ async function runSuite() {
         THREE_LEVEL_DEFINITIONS.AVANZADO.numeroNivel === 3,
       "Constantes oficiales de tres niveles intactas"
     );
+
+    // =========================================================================
+    // 6. DETERMINACIÓN CENTRALIZADA DE TRIMESTRE, STRUCTURED OUTPUT Y RECHAZOS
+    // =========================================================================
+    console.log("\n▶ [SECCIÓN 6] Límites de trimestre, esquemas por nivel y rechazo de omisión/desvío...");
+    {
+      // 6a. Límites inclusivos sin solapamientos en INICIAL (0-2, 3-5, 6-8, 9-11)
+      const inicialBoundaries: Array<[number, 1 | 2 | 3 | 4]> = [
+        [0, 1],
+        [2, 1],
+        [3, 2],
+        [5, 2],
+        [6, 3],
+        [8, 3],
+        [9, 4],
+        [11, 4],
+      ];
+      for (const [m, expectedQ] of inicialBoundaries) {
+        assert(
+          resolveNivelTrimestre(m, "INICIAL") === expectedQ,
+          `INICIAL: ${m} meses -> Trimestre ${expectedQ}`
+        );
+      }
+
+      // 6b. Límites inclusivos sin solapamientos en INTERMEDIO (12-14, 15-17, 18-20, 21-23)
+      const intermedioBoundaries: Array<[number, 1 | 2 | 3 | 4]> = [
+        [12, 1],
+        [14, 1],
+        [15, 2],
+        [17, 2],
+        [18, 3],
+        [20, 3],
+        [21, 4],
+        [23, 4],
+      ];
+      for (const [m, expectedQ] of intermedioBoundaries) {
+        assert(
+          resolveNivelTrimestre(m, "INTERMEDIO") === expectedQ,
+          `INTERMEDIO: ${m} meses -> Trimestre ${expectedQ}`
+        );
+      }
+
+      // 6c. AVANZADO no utiliza trimestre; retorna null independientemente de los meses
+      assert(
+        resolveNivelTrimestre(24, "AVANZADO") === null &&
+          resolveNivelTrimestre(48, "AVANZADO") === null,
+        "AVANZADO no utiliza trimestre (retorna null)"
+      );
+
+      // 6d. Meses nulos, negativos o fuera de rango detienen la determinación sin inventar
+      for (const badCall of [
+        () => resolveNivelTrimestre(null, "INICIAL"),
+        () => resolveNivelTrimestre(undefined, "INTERMEDIO"),
+        () => resolveNivelTrimestre(-1, "INICIAL"),
+        () => resolveNivelTrimestre(12, "INICIAL"),
+        () => resolveNivelTrimestre(11, "INTERMEDIO"),
+        () => resolveNivelTrimestre(24, "INTERMEDIO"),
+      ]) {
+        let threw = false;
+        try {
+          badCall();
+        } catch {
+          threw = true;
+        }
+        assert(threw, "resolveNivelTrimestre rechaza meses ausentes o fuera de rango sin inventar valores");
+      }
+
+      // Perfil confirmado manualmente sin meses reales ni trimestre explícito NO inventa trimestre = 1
+      let blockedAmbiguousConfirmed = false;
+      try {
+        resolveNivelObjetivoGeneracion({
+          activeTrainingPlan: null,
+          perfil: {
+            nivel: "INICIAL",
+            tiempoEntrenando: "1 a 2 años · Nivel confirmado",
+          },
+        });
+      } catch {
+        blockedAmbiguousConfirmed = true;
+      }
+      assert(
+        blockedAmbiguousConfirmed,
+        "Sin meses fiables ni trimestre confirmado bloquea generación (no inventa trimestre=1)"
+      );
+
+      // 6e. Structured Output específico por nivel: trimestre required en INICIAL/INTERMEDIO; bloque required en AVANZADO
+      const iniLvlSchema =
+        TRAINING_INICIAL_AI_RESPONSE_SCHEMA.properties.planEntrenamiento.properties.niveles.items;
+      const intLvlSchema =
+        TRAINING_INTERMEDIO_AI_RESPONSE_SCHEMA.properties.planEntrenamiento.properties.niveles.items;
+      const advLvlSchema =
+        TRAINING_AVANZADO_AI_RESPONSE_SCHEMA.properties.planEntrenamiento.properties.niveles.items;
+
+      assert(
+        getTrainingAIResponseSchema("INICIAL") === TRAINING_INICIAL_AI_RESPONSE_SCHEMA &&
+          iniLvlSchema.required.includes("trimestre") &&
+          "trimestre" in iniLvlSchema.properties &&
+          !("bloqueEspecializacion" in iniLvlSchema.properties),
+        "TRAINING_INICIAL_AI_RESPONSE_SCHEMA exige trimestre obligatorio y omite bloqueEspecializacion"
+      );
+      assert(
+        getTrainingAIResponseSchema("INTERMEDIO") === TRAINING_INTERMEDIO_AI_RESPONSE_SCHEMA &&
+          intLvlSchema.required.includes("trimestre") &&
+          "trimestre" in intLvlSchema.properties &&
+          !("bloqueEspecializacion" in intLvlSchema.properties),
+        "TRAINING_INTERMEDIO_AI_RESPONSE_SCHEMA exige trimestre obligatorio y omite bloqueEspecializacion"
+      );
+      assert(
+        getTrainingAIResponseSchema("AVANZADO") === TRAINING_AVANZADO_AI_RESPONSE_SCHEMA &&
+          advLvlSchema.required.includes("bloqueEspecializacion") &&
+          "bloqueEspecializacion" in advLvlSchema.properties &&
+          !("trimestre" in advLvlSchema.properties) &&
+          !advLvlSchema.required.includes("trimestre"),
+        "TRAINING_AVANZADO_AI_RESPONSE_SCHEMA exige bloqueEspecializacion obligatorio y omite trimestre"
+      );
+
+      // 6f. Prompt e input inyectan trimestre, objetivo y justificación de la etapa
+      const iniT3Input = buildInputForThreeLevels({ nivel: "INICIAL", mesesExperiencia: 7, trimestreObjetivo: 3 });
+      const iniT3Prompt = buildSplitPlanningPrompts(iniT3Input, catalog);
+      assert(
+        iniT3Prompt.trimestreObjetivo === 3 &&
+          iniT3Prompt.justificacionEtapa.includes("T3") &&
+          iniT3Prompt.training.systemPrompt.includes("Trimestre 3") &&
+          iniT3Prompt.training.systemPrompt.includes("Justificación de la etapa:") &&
+          iniT3Prompt.training.userPrompt.includes("trimestre=3"),
+        "buildSplitPlanningPrompts inyecta trimestre=3, objetivo y justificacionEtapa explícitos"
+      );
+
+      // 6g. Caso forense 124f5287-d18: Gemini omite trimestre en INICIAL -> Zod y validación rechazan
+      const iniT1Input = buildInputForThreeLevels({ nivel: "INICIAL", mesesExperiencia: 1, trimestreObjetivo: 1 });
+      const iniT1MockText = (
+        await new MockAIPlanningProvider("VALID", 0).generateStructuredPlan(
+          iniT1Input,
+          buildPlanningPrompt(iniT1Input, catalog)
+        )
+      ).rawText!;
+      const iniT1Full = parseAndValidateAIOutput(iniT1MockText).data!;
+
+      const omittedTrimestrePayload = JSON.parse(
+        JSON.stringify({
+          metadataGeneracion: iniT1Full.metadataGeneracion,
+          planEntrenamiento: iniT1Full.planEntrenamiento,
+          evaluacionSeguridad: {
+            requiresHumanReview: true,
+            banderasAdvertencia: [],
+            observacionesMedicasDeclaradas: "",
+          },
+        })
+      );
+      delete omittedTrimestrePayload.planEntrenamiento.niveles[0].trimestre;
+
+      const omittedCheck = validateTrainingBranchForTarget(
+        JSON.stringify(omittedTrimestrePayload),
+        iniT1Input,
+        catalog
+      );
+      assert(
+        !omittedCheck.valid &&
+          Boolean(
+            omittedCheck.error?.includes("El nivel INICIAL debe indicar un trimestre válido (1 a 4)")
+          ),
+        "Rechaza respuesta cuando Gemini omite trimestre en INICIAL (regresión 124f5287-d18)"
+      );
+
+      // 6h. Rechaza trimestre inválido (null, 0, 5, string, decimal)
+      for (const badTrimestre of [null, 0, 5, "1", 2.5]) {
+        const badPayload = JSON.parse(
+          JSON.stringify({
+            metadataGeneracion: iniT1Full.metadataGeneracion,
+            planEntrenamiento: iniT1Full.planEntrenamiento,
+            evaluacionSeguridad: {
+              requiresHumanReview: true,
+              banderasAdvertencia: [],
+              observacionesMedicasDeclaradas: "",
+            },
+          })
+        );
+        badPayload.planEntrenamiento.niveles[0].trimestre = badTrimestre;
+        const zodRes = parseAndValidateTrainingAIOutput(JSON.stringify(badPayload));
+        assert(
+          !zodRes.success,
+          `Rechaza trimestre inválido (${JSON.stringify(badTrimestre)}) sin aplicar fallback silencioso`
+        );
+      }
+
+      // 6i. Rechaza trimestre distinto al resuelto por backend (backend=T3 para 7 meses, Gemini=T1)
+      const mismatchedPayload = JSON.parse(
+        JSON.stringify({
+          metadataGeneracion: iniT1Full.metadataGeneracion,
+          planEntrenamiento: iniT1Full.planEntrenamiento,
+          evaluacionSeguridad: {
+            requiresHumanReview: true,
+            banderasAdvertencia: [],
+            observacionesMedicasDeclaradas: "",
+          },
+        })
+      );
+      mismatchedPayload.planEntrenamiento.niveles[0].trimestre = 1;
+      const mismatchBranch = validateTrainingBranchForTarget(
+        JSON.stringify(mismatchedPayload),
+        iniT3Input,
+        catalog
+      );
+      assert(
+        !mismatchBranch.valid &&
+          Boolean(mismatchBranch.error?.includes("no coincide con el trimestre resuelto por backend (3)")),
+        "Rechaza respuesta cuando Gemini devuelve trimestre distinto al resuelto por backend"
+      );
+
+      // 6j. Rechaza en AVANZADO si Gemini incluye trimestre o omite bloqueEspecializacion
+      const advInput = buildInputForThreeLevels({ nivel: "AVANZADO", mesesExperiencia: 30, bloqueEspecializacion: "ESPECIALIZACION" });
+      const advMockText = (
+        await new MockAIPlanningProvider("VALID", 0).generateStructuredPlan(
+          advInput,
+          buildPlanningPrompt(advInput, catalog)
+        )
+      ).rawText!;
+      const advFull = parseAndValidateAIOutput(advMockText).data!;
+      const advWithTrim = JSON.parse(
+        JSON.stringify({
+          metadataGeneracion: advFull.metadataGeneracion,
+          planEntrenamiento: advFull.planEntrenamiento,
+          evaluacionSeguridad: {
+            requiresHumanReview: true,
+            banderasAdvertencia: [],
+            observacionesMedicasDeclaradas: "",
+          },
+        })
+      );
+      advWithTrim.planEntrenamiento.niveles[0].trimestre = 2;
+      assert(
+        !parseAndValidateTrainingAIOutput(JSON.stringify(advWithTrim)).success,
+        "Rechaza AVANZADO si Gemini incluye trimestre numérico"
+      );
+
+      const advWithoutBloque = JSON.parse(JSON.stringify(advWithTrim));
+      delete advWithoutBloque.planEntrenamiento.niveles[0].trimestre;
+      delete advWithoutBloque.planEntrenamiento.niveles[0].bloqueEspecializacion;
+      assert(
+        !parseAndValidateTrainingAIOutput(JSON.stringify(advWithoutBloque)).success,
+        "Rechaza AVANZADO si Gemini omite bloqueEspecializacion"
+      );
+
+      // 6k. El parser conserva exactamente trimestre tras parse + unificación + validación integral
+      const parsedT3Mock = (
+        await new MockAIPlanningProvider("VALID", 0).generateStructuredPlan(
+          iniT3Input,
+          buildPlanningPrompt(iniT3Input, catalog)
+        )
+      ).rawText!;
+      const parsedT3Full = parseAndValidateAIOutput(parsedT3Mock).data!;
+      const branchT3Ok = validateTrainingBranchForTarget(
+        JSON.stringify({
+          metadataGeneracion: parsedT3Full.metadataGeneracion,
+          planEntrenamiento: parsedT3Full.planEntrenamiento,
+          evaluacionSeguridad: {
+            requiresHumanReview: true,
+            banderasAdvertencia: [],
+            observacionesMedicasDeclaradas: "",
+          },
+        }),
+        iniT3Input,
+        catalog
+      );
+      assert(
+        branchT3Ok.valid && branchT3Ok.data?.planEntrenamiento.niveles[0].trimestre === 3,
+        "validateTrainingBranchForTarget preserva trimestre=3 sin pérdida"
+      );
+      const unifiedT3 = unifyAndValidateSplitAIOutput(branchT3Ok.data!, {
+        planAlimentacion: parsedT3Full.planAlimentacion,
+        evaluacionSeguridad: {
+          requiresHumanReview: true,
+          banderasAdvertencia: [],
+          alergiasDetectadasYMitigadas: [],
+        },
+      });
+      assert(
+        unifiedT3.success &&
+          unifiedT3.data?.planEntrenamiento.niveles[0].trimestre === 3 &&
+          validateIntegralSingleLevelOutput({
+            output: unifiedT3.data!,
+            input: iniT3Input,
+            nivelObjetivoGeneracion: 1,
+            catalog,
+          }).valid,
+        "unifyAndValidateSplitAIOutput y validación integral conservan trimestre=3"
+      );
+
+      // 6l. Mock paralelo completo con omisión de trimestre cancela nutrición y persiste 1 ERROR sin planes parciales
+      env.NODE_ENV = "production";
+      env.VERCEL_ENV = "production";
+      env.AI_PROVIDER = "gemini";
+      env.AI_GEMINI_PRODUCTION_ENABLED = "true";
+      env.GEMINI_API_KEY = "fake-3lvl-key";
+      let seenTrainingSchema: any = null;
+      let nutritionAbortedOnOmit = false;
+      const omitParRes = await new GeminiAIPlanningProvider(
+        "fake-3lvl-key",
+        90000,
+        "gemini-3.6-flash",
+        {
+          models: {
+            async generateContent(params) {
+              const isTrain = isTrainingAIResponseSchema(params.config?.responseSchema);
+              if (isTrain) {
+                seenTrainingSchema = params.config?.responseSchema;
+                return {
+                  text: JSON.stringify(omittedTrimestrePayload),
+                  usageMetadata: { promptTokenCount: 1500, candidatesTokenCount: 1200 },
+                };
+              }
+              params.config?.abortSignal?.addEventListener("abort", () => {
+                nutritionAbortedOnOmit = true;
+              });
+              await waitOrAbort(2500, params.config?.abortSignal);
+              return { text: nutritionJson };
+            },
+          },
+        }
+      ).generateParallelPlan(iniT1Input, buildSplitPlanningPrompts(iniT1Input, catalog), {
+        correlationId: "test-omit-trimestre",
+        socioId: "s-omit-t",
+        validatePart: (part, rawText) => {
+          if (part === "training_current_level") {
+            const tr = validateTrainingBranchForTarget(rawText, iniT1Input, catalog);
+            return tr.valid ? { valid: true } : { valid: false, error: tr.error, rawJson: tr.rawJson };
+          }
+          return { valid: true };
+        },
+      });
+      assert(
+        !omitParRes.success &&
+          seenTrainingSchema === TRAINING_INICIAL_AI_RESPONSE_SCHEMA &&
+          omitParRes.errorCode === "VALIDATION_ERROR" &&
+          nutritionAbortedOnOmit &&
+          omitParRes.partes.nutrition.cancelledBySibling === true,
+        "Flujo paralelo usa TRAINING_INICIAL_AI_RESPONSE_SCHEMA y rechaza + cancela nutrición si se omite trimestre"
+      );
+    }
   } finally {
     for (const [k, v] of Object.entries(prevEnv)) {
       if (v === undefined) delete env[k];
